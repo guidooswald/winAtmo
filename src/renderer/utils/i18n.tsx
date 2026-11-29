@@ -259,6 +259,7 @@ const EN = {
   widget_lock: 'Lock Position',
   widget_unlock: 'Unlock Position',
   widget_refresh: 'Refresh Now',
+  footer_rate_app: 'Rate in Store',
 };
 
 /** Union of all valid translation message keys derived from the English base dictionary. */
@@ -488,6 +489,7 @@ const DE: Record<TranslationKey, string> = {
   widget_lock: 'Position sperren',
   widget_unlock: 'Position entsperren',
   widget_refresh: 'Jetzt aktualisieren',
+  footer_rate_app: 'Im Store bewerten',
 };
 
 const FR: Record<TranslationKey, string> = {
@@ -714,6 +716,7 @@ const FR: Record<TranslationKey, string> = {
   widget_lock: 'Verrouiller la position',
   widget_unlock: 'Déverrouiller la position',
   widget_refresh: 'Actualiser maintenant',
+  footer_rate_app: 'Noter dans le Store',
 };
 
 const ES: Record<TranslationKey, string> = {
@@ -940,6 +943,7 @@ const ES: Record<TranslationKey, string> = {
   widget_lock: 'Bloquear posición',
   widget_unlock: 'Desbloquear posición',
   widget_refresh: 'Actualizar ahora',
+  footer_rate_app: 'Valorar en Store',
 };
 
 const PT: Record<TranslationKey, string> = {
@@ -1166,6 +1170,7 @@ const PT: Record<TranslationKey, string> = {
   widget_lock: 'Bloquear posição',
   widget_unlock: 'Desbloquear posição',
   widget_refresh: 'Atualizar agora',
+  footer_rate_app: 'Avaliar na Store',
 };
 
 const IT: Record<TranslationKey, string> = {
@@ -1392,6 +1397,7 @@ const IT: Record<TranslationKey, string> = {
   widget_lock: 'Blocca posizione',
   widget_unlock: 'Sblocca posizione',
   widget_refresh: 'Aggiorna adesso',
+  footer_rate_app: 'Valuta nello Store',
 };
 
 const PL: Record<TranslationKey, string> = {
@@ -1618,6 +1624,7 @@ const PL: Record<TranslationKey, string> = {
   widget_lock: 'Zablokuj pozycję',
   widget_unlock: 'Odblokuj pozycję',
   widget_refresh: 'Odśwież teraz',
+  footer_rate_app: 'Oceń w Sklepie',
 };
 
 const CS: Record<TranslationKey, string> = {
@@ -1844,6 +1851,7 @@ const CS: Record<TranslationKey, string> = {
   widget_lock: 'Zamknout pozici',
   widget_unlock: 'Odemknout pozici',
   widget_refresh: 'Aktualizovat nyní',
+  footer_rate_app: 'Ohodnotit ve Store',
 };
 
 const EL: Record<TranslationKey, string> = {
@@ -2070,6 +2078,7 @@ const EL: Record<TranslationKey, string> = {
   widget_lock: 'Κλείδωμα θέσης',
   widget_unlock: 'Ξεκλείδωμα θέσης',
   widget_refresh: 'Ανανέωση τώρα',
+  footer_rate_app: 'Αξιολόγηση στο Store',
 };
 
 export const TRANSLATIONS: Record<LanguageId, Record<TranslationKey, string>> = {

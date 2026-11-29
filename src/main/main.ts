@@ -2327,6 +2327,11 @@ function registerIpcHandlers(): void {
     return updatedPublic;
   });
 
+const MICROSOFT_STORE_REVIEW_URI =
+  'ms-windows-store://review/?ProductId=9P5LDB7WCKFG';
+const MICROSOFT_STORE_WEB_URL =
+  'https://apps.microsoft.com/detail/9P5LDB7WCKFG';
+
   handleTrustedIpc('shell:open-external', async (_e, url: string) => {
     try {
       const parsed = new URL(url);
@@ -2334,6 +2339,16 @@ function registerIpcHandlers(): void {
         await shell.openExternal(parsed.toString());
       }
     } catch {}
+  });
+
+  handleTrustedIpc('shell:open-store-review', async () => {
+    try {
+      await shell.openExternal(MICROSOFT_STORE_REVIEW_URI);
+    } catch {
+      try {
+        await shell.openExternal(MICROSOFT_STORE_WEB_URL);
+      } catch {}
+    }
   });
 
   // Netatmo Security (Cameras & Event List) IPC

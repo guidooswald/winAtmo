@@ -134,6 +134,7 @@ export interface WinAtmoAPI {
   getSettings: () => Promise<UserSettings>;
   updateSettings: (partial: Partial<UserSettings>) => Promise<UserSettings>;
   openExternal: (url: string) => Promise<void>;
+  openStoreReview: () => Promise<void>;
 
   // Netatmo Security (Cameras & Events)
   getCachedSecurityData: (homeId?: string) => Promise<SecurityDataPayload>;
@@ -334,6 +335,7 @@ const api: WinAtmoAPI = {
   updateSettings: (partial: Partial<UserSettings>) =>
     ipcRenderer.invoke('settings:update', partial),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  openStoreReview: () => ipcRenderer.invoke('shell:open-store-review'),
 
   getCachedSecurityData: (homeId?: string) =>
     ipcRenderer.invoke('security:get-cached', homeId),
