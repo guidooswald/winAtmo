@@ -5763,6 +5763,12 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+}
+
+.radar-play-btn {
+  min-width: 82px;
+  justify-content: center;
 }
 
 .radar-icon-btn {
@@ -5774,22 +5780,78 @@ body {
   min-width: 240px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
-.radar-timeline-slider-column {
-  flex: 1;
-  min-width: 160px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.radar-timeline-slider-box {
+.radar-unified-timeline {
   position: relative;
-  width: 100%;
+  flex: 1;
+  min-width: 180px;
+  height: 26px;
   display: flex;
   align-items: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+}
+
+.radar-unified-timeline.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.radar-unified-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.radar-unified-segments {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  gap: 1.5px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.radar-unified-segment {
+  flex: 1;
+  min-width: 2px;
+  height: 100%;
+  background: rgba(148, 163, 184, 0.18);
+  transition: background-color 0.14s ease, opacity 0.14s ease, filter 0.14s ease;
+}
+
+.radar-unified-segment.is-elapsed:not(.is-cached):not(.is-prefetching) {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+.radar-unified-segment.is-cached {
+  background: var(--accent-emerald);
+  opacity: 0.45;
+}
+
+.radar-unified-segment.is-cached.is-elapsed {
+  opacity: 1;
+}
+
+.radar-unified-segment.is-cached.is-forecast {
+  background: var(--accent-sky);
+}
+
+.radar-unified-segment.is-prefetching {
+  background: #f59e0b;
+  opacity: 0.92;
+  animation: radar-tick-pulse 0.85s ease-in-out infinite;
+}
+
+.radar-unified-segment.is-active {
+  filter: brightness(1.22);
 }
 
 .radar-now-tick {
@@ -5798,64 +5860,43 @@ body {
   width: 2px;
   height: 16px;
   background: var(--accent-emerald);
+  box-shadow: 0 0 0 1px var(--bg-card);
   transform: translate(-50%, -50%);
   pointer-events: none;
   border-radius: 2px;
+  z-index: 2;
 }
 
-.radar-timeline-slider {
-  width: 100%;
-  cursor: pointer;
+.radar-unified-thumb {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2.5px solid var(--bg-card);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 3;
+  transition: transform 0.1s ease, background-color 0.15s ease;
 }
 
-.radar-timeline-ticks {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 10px;
-  padding: 0 2px;
-}
-
-.radar-timeline-tick {
-  flex: 1;
-  min-width: 2px;
-  height: 4px;
-  padding: 0;
-  border: none;
-  border-radius: 2px;
-  background: rgba(148, 163, 184, 0.22);
-  cursor: pointer;
-  transition: height 0.14s ease, background-color 0.14s ease, opacity 0.14s ease,
-    box-shadow 0.14s ease;
-}
-
-.radar-timeline-tick:hover {
-  height: 8px;
-  background: rgba(148, 163, 184, 0.55);
-}
-
-.radar-timeline-tick.is-cached {
-  height: 6px;
+.radar-unified-thumb.is-now {
   background: var(--accent-emerald);
 }
 
-.radar-timeline-tick.is-cached.is-forecast {
+.radar-unified-thumb.is-forecast {
   background: var(--accent-sky);
 }
 
-.radar-timeline-tick.is-prefetching {
-  height: 7px;
-  background: #f59e0b;
-  animation: radar-tick-pulse 0.85s ease-in-out infinite;
+.radar-unified-timeline:hover:not(.is-disabled) .radar-unified-thumb,
+.radar-unified-timeline:focus-visible:not(.is-disabled) .radar-unified-thumb {
+  transform: translate(-50%, -50%) scale(1.15);
 }
 
-.radar-timeline-tick.is-now:not(.is-active) {
-  box-shadow: 0 0 0 1px var(--accent-emerald);
-}
-
-.radar-timeline-tick.is-active {
-  height: 10px;
-  box-shadow: 0 0 0 1.5px var(--text-primary);
+.radar-unified-timeline:focus-visible .radar-unified-track {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45);
 }
 
 @keyframes radar-tick-pulse {
@@ -5871,11 +5912,16 @@ body {
 .radar-frame-status {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
+  width: 286px;
 }
 
 .radar-frame-time {
+  width: 62px;
+  text-align: right;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
@@ -5883,10 +5929,19 @@ body {
 }
 
 .radar-offset-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
   font-size: 11px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
+  font-variant-numeric: tabular-nums;
 }
 
 .radar-offset-pill.past {
@@ -5905,6 +5960,12 @@ body {
 }
 
 .radar-cache-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  white-space: nowrap;
+  box-sizing: border-box;
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
@@ -5923,12 +5984,20 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
   font-size: 11.5px;
   color: var(--text-secondary);
 }
 
 .radar-opacity-control input[type='range'] {
   width: 82px;
+}
+
+.radar-opacity-value {
+  display: inline-block;
+  width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ==========================================

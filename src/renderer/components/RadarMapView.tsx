@@ -412,6 +412,8 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
   const abortPrefetchRef = useRef<AbortController | null>(null);
   const prefetchDoneKeyRef = useRef<string>('');
   const viewportPrefetchTimerRef = useRef<number | null>(null);
+  const timelineTrackRef = useRef<HTMLDivElement | null>(null);
+  const isScrubbingRef = useRef<boolean>(false);
 
   const refreshDownloadedStatus = useCallback(
     async (meta: RadarMetadataPayload | null) => {
@@ -1197,10 +1199,30 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
   const offsetInfo = activeFrame
     ? formatFrameOffset(activeFrame.timestampSec)
     : null;
-  const nowMarkerPct =
-    frames.length > 1 && metadata
-      ? (metadata.defaultFrameIndex / (frames.length - 1)) * 100
+  const activePct =
+    frames.length > 0
+      ? ((clampedFrameIndex + 0.5) / frames.length) * 100
       : 0;
+  const nowMarkerPct =
+    frames.length > 0 && metadata
+      ? ((metadata.defaultFrameIndex + 0.5) / frames.length) * 100
+      : 0;
+  const selectFrameFromClientX = useCallback(
+    (clientX: number) => {
+      const el = timelineTrackRef.current;
+      if (!el || frames.length === 0) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(
+        0,
+        Math.min(0.999999, (clientX - rect.left) / rect.width)
+      );
+      const nextIdx = Math.floor(ratio * frames.length);
+      setIsPlaying(false);
+      setFrameIndex(nextIdx);
+    },
+    [frames.length]
+  );
   const cachedFrameCount = frames.reduce((acc, frame) => {
     const key = metadata ? getRadarFrameKey(metadata.provider, frame) : '';
     return acc + (key && downloadedKeys[key] ? 1 : 0);
@@ -1397,41 +1419,73 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
         </div>
 
         <div className="radar-timeline-track-wrap">
-          <div className="radar-timeline-slider-column">
-            <div className="radar-timeline-slider-box">
-              {frames.length > 1 && metadata && metadata.defaultFrameIndex > 0 && (
-                <div
-                  className="radar-now-tick"
-                  style={{ left: `${nowMarkerPct}%` }}
-                  title="Current time"
-                />
-              )}
-              <input
-                type="range"
-                min={0}
-                max={Math.max(0, frames.length - 1)}
-                step={1}
-                value={clampedFrameIndex}
-                onChange={(e) => {
-                  setIsPlaying(false);
-                  setFrameIndex(Number(e.target.value));
-                }}
-                disabled={frames.length <= 1}
-                className="radar-timeline-slider"
-              />
-            </div>
-
-            {frames.length > 1 && metadata && (
-              <div
-                className="radar-timeline-ticks"
-                aria-label="Downloaded radar frames on timeline"
-              >
+          <div
+            ref={timelineTrackRef}
+            className={`radar-unified-timeline ${
+              frames.length <= 1 ? 'is-disabled' : ''
+            }`}
+            role="slider"
+            tabIndex={frames.length > 1 ? 0 : -1}
+            aria-label="Radar timeline and cached frames"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(0, frames.length - 1)}
+            aria-valuenow={clampedFrameIndex}
+            onPointerDown={(e) => {
+              if (frames.length <= 1 || e.button !== 0) return;
+              isScrubbingRef.current = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {}
+              selectFrameFromClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (!isScrubbingRef.current || frames.length <= 1) return;
+              selectFrameFromClientX(e.clientX);
+            }}
+            onPointerUp={(e) => {
+              isScrubbingRef.current = false;
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {}
+            }}
+            onPointerCancel={() => {
+              isScrubbingRef.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (frames.length <= 1) return;
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                e.preventDefault();
+                setIsPlaying(false);
+                setFrameIndex((i) => Math.max(0, i - 1));
+              } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                setIsPlaying(false);
+                setFrameIndex((i) => Math.min(frames.length - 1, i + 1));
+              } else if (e.key === 'Home') {
+                e.preventDefault();
+                setIsPlaying(false);
+                setFrameIndex(0);
+              } else if (e.key === 'End') {
+                e.preventDefault();
+                setIsPlaying(false);
+                setFrameIndex(frames.length - 1);
+              }
+            }}
+          >
+            <div className="radar-unified-track">
+              <div className="radar-unified-segments">
                 {frames.map((frame, idx) => {
-                  const key = getRadarFrameKey(metadata.provider, frame);
+                  const key = metadata
+                    ? getRadarFrameKey(metadata.provider, frame)
+                    : String(idx);
                   const isCached = Boolean(downloadedKeys[key]);
                   const isPrefetching = prefetchingKey === key;
                   const isActive = idx === clampedFrameIndex;
-                  const isNow = idx === metadata.defaultFrameIndex;
+                  const isElapsed = idx <= clampedFrameIndex;
+                  const isNow =
+                    Boolean(metadata) && idx === metadata?.defaultFrameIndex;
                   const timeText = new Date(
                     frame.timestampSec * 1000
                   ).toLocaleTimeString([], {
@@ -1443,50 +1497,73 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
                     : isPrefetching
                     ? 'Downloading...'
                     : 'Not cached yet';
+                  const kindLabel =
+                    frame.kind === 'forecast'
+                      ? 'Forecast'
+                      : frame.kind === 'now'
+                      ? 'Now'
+                      : 'Past';
                   return (
-                    <button
+                    <span
                       key={key}
-                      type="button"
-                      className={`radar-timeline-tick ${
+                      className={`radar-unified-segment ${
                         isCached ? 'is-cached' : ''
                       } ${isPrefetching ? 'is-prefetching' : ''} ${
                         frame.kind === 'forecast' ? 'is-forecast' : ''
-                      } ${isNow ? 'is-now' : ''} ${
-                        isActive ? 'is-active' : ''
-                      }`}
-                      onClick={() => {
-                        setIsPlaying(false);
-                        setFrameIndex(idx);
-                      }}
-                      title={`${timeText} (${frame.kind === 'forecast' ? 'Forecast' : 'Past'}) — ${statusLabel}`}
+                      } ${isElapsed ? 'is-elapsed' : ''} ${
+                        isNow ? 'is-now' : ''
+                      } ${isActive ? 'is-active' : ''}`}
+                      title={`${timeText} (${kindLabel}) — ${statusLabel}`}
                     />
                   );
                 })}
               </div>
+
+              {frames.length > 1 && metadata && metadata.defaultFrameIndex > 0 && (
+                <div
+                  className="radar-now-tick"
+                  style={{ left: `${nowMarkerPct}%` }}
+                  title="Current time"
+                />
+              )}
+            </div>
+
+            {frames.length > 0 && (
+              <div
+                className={`radar-unified-thumb ${
+                  offsetInfo ? `is-${offsetInfo.tone}` : ''
+                }`}
+                style={{ left: `${activePct}%` }}
+              />
             )}
           </div>
-          {activeFrame && offsetInfo && (
-            <div className="radar-frame-status">
-              <span className="radar-frame-time">
-                {new Date(activeFrame.timestampSec * 1000).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </span>
-              <span className={`radar-offset-pill ${offsetInfo.tone}`}>
-                {offsetInfo.label}
-              </span>
-              <span
-                className={`radar-cache-pill ${
-                  isPrefetchingCurrentProvider ? 'is-downloading' : ''
-                }`}
-                title="Radar and map tiles are cached locally for up to 24 hours. Highlighted timeline bars show frames ready for instant playback."
-              >
-                {cachedFrameCount}/{frames.length} cached
-                {isPrefetchingCurrentProvider ? ' •' : ''}
-              </span>
-            </div>
-          )}
+
+          <div className="radar-frame-status">
+            <span className="radar-frame-time">
+              {activeFrame
+                ? new Date(activeFrame.timestampSec * 1000).toLocaleTimeString(
+                    [],
+                    {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }
+                  )
+                : '--:--'}
+            </span>
+            <span
+              className={`radar-offset-pill ${offsetInfo ? offsetInfo.tone : 'past'}`}
+            >
+              {offsetInfo ? offsetInfo.label : '--'}
+            </span>
+            <span
+              className={`radar-cache-pill ${
+                isPrefetchingCurrentProvider ? 'is-downloading' : ''
+              }`}
+              title="Radar and map tiles are cached locally for up to 24 hours. Highlighted track segments show frames ready for instant playback."
+            >
+              {cachedFrameCount}/{frames.length} cached
+            </span>
+          </div>
         </div>
 
         <div className="radar-opacity-control" title="Radar layer opacity">
@@ -1499,7 +1576,9 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
             value={opacity}
             onChange={(e) => setOpacity(Number(e.target.value))}
           />
-          <span>{Math.round(opacity * 100)}%</span>
+          <span className="radar-opacity-value">
+            {Math.round(opacity * 100)}%
+          </span>
         </div>
       </div>
     </div>
