@@ -37,10 +37,10 @@ interface RadarMapViewProps {
 
 type BaseMapMode = 'auto' | 'dark' | 'light' | 'osm-dark' | 'osm' | 'topo';
 
-// DWD Radar_rv_product_1x1km_ger footprint (Germany & Central European border regions)
+// DWD DE1200 1x1km composite footprint (Germany & Central European border regions)
 const DWD_BOUNDS = {
   minLat: 45.65,
-  maxLat: 56.25,
+  maxLat: 55.90,
   minLon: 1.45,
   maxLon: 18.75,
 };
@@ -143,7 +143,7 @@ function getBaseTileConfig(mode: BaseMapMode, themeId: string): {
   };
 }
 
-const DWD_PREFETCH_STEPS = 6;
+const DWD_PREFETCH_STEPS = 12;
 const DWD_LATLNG_BOUNDS = L.latLngBounds(
   [DWD_BOUNDS.minLat, DWD_BOUNDS.minLon],
   [DWD_BOUNDS.maxLat, DWD_BOUNDS.maxLon]
@@ -161,6 +161,7 @@ function toProxyTileUrl(
   cacheProxyToken?: string
 ): string {
   if (!cacheProxyUrl) return rawUrl;
+  if (rawUrl.startsWith(cacheProxyUrl)) return rawUrl;
   if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
     const tokenPart = cacheProxyToken
       ? `token=${encodeURIComponent(cacheProxyToken)}&`
@@ -224,10 +225,13 @@ function getVisibleTileCoords(
   const maxIndex = Math.max(1, Math.floor((256 * Math.pow(2, tileZoom)) / tileSize));
 
   const coords: L.Coords[] = [];
+  const seenCoords = new Set<string>();
   for (let y = minY; y <= maxY; y++) {
     if (y < 0 || y >= maxIndex) continue;
     for (let x = minX; x <= maxX; x++) {
       const wrappedX = ((x % maxIndex) + maxIndex) % maxIndex;
+      const coordKey = `${tileZoom}/${wrappedX}/${y}`;
+      if (seenCoords.has(coordKey)) continue;
       if (restrictBounds) {
         const nw = map.unproject(L.point(x * tileSize, y * tileSize), tileZoom);
         const se = map.unproject(
@@ -238,6 +242,7 @@ function getVisibleTileCoords(
           continue;
         }
       }
+      seenCoords.add(coordKey);
       const c = new L.Point(wrappedX, y) as L.Coords;
       c.z = tileZoom;
       coords.push(c);
@@ -252,6 +257,10 @@ function getRawFrameTileUrls(
   meta: RadarMetadataPayload,
   frame: RadarFrame
 ): string[] {
+  if (frame.imageUrl) {
+    return [frame.imageUrl];
+  }
+
   const maxNative = meta.maxNativeZoom || (meta.provider === 'dwd' ? 12 : 7);
   const tileSizePx = meta.provider === 'dwd' ? 512 : 256;
   const restrictBounds = meta.provider === 'dwd' ? DWD_LATLNG_BOUNDS : undefined;
@@ -382,19 +391,27 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
   );
   const [downloadedKeys, setDownloadedKeys] = useState<Record<string, true>>({});
   const [prefetchingKey, setPrefetchingKey] = useState<string | null>(null);
+  const [frameReadySeq, setFrameReadySeq] = useState<number>(0);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const refLabelsLayerRef = useRef<L.TileLayer | null>(null);
-  const radarLayerRef = useRef<L.TileLayer | L.TileLayer.WMS | null>(null);
-  const radarLayerKeyRef = useRef<string>('');
+  const radarLayerRef = useRef<L.TileLayer | L.TileLayer.WMS | L.ImageOverlay | null>(
+    null
+  );
+  const pendingRadarLayerRef = useRef<
+    L.TileLayer | L.TileLayer.WMS | L.ImageOverlay | null
+  >(null);
+  const activeLayerHadErrorRef = useRef<boolean>(false);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const cacheProxyUrlRef = useRef<string | undefined>(undefined);
   const cacheProxyTokenRef = useRef<string | undefined>(undefined);
   const metadataRef = useRef<RadarMetadataPayload | null>(null);
+  const activeFrameRef = useRef<{ frame: RadarFrame; idx: number } | null>(null);
   const abortPrefetchRef = useRef<AbortController | null>(null);
   const prefetchDoneKeyRef = useRef<string>('');
+  const viewportPrefetchTimerRef = useRef<number | null>(null);
 
   const refreshDownloadedStatus = useCallback(
     async (meta: RadarMetadataPayload | null) => {
@@ -419,18 +436,29 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       try {
         const cachedList = await window.winatmo.checkCachedRadarUrls(uniqueUrls);
         const cachedSet = new Set(cachedList);
+        const prefix = `${meta.provider}:`;
         setDownloadedKeys((prev) => {
-          const next = { ...prev };
-          let changed = false;
-          for (const pair of frameUrlPairs) {
-            if (pair.urls.length > 0 && pair.urls.every((u) => cachedSet.has(u))) {
-              if (!next[pair.key]) {
-                next[pair.key] = true;
-                changed = true;
-              }
+          const next: Record<string, true> = {};
+          // Preserve cached flags for the inactive provider
+          for (const [k, v] of Object.entries(prev)) {
+            if (!k.startsWith(prefix)) {
+              next[k] = v;
             }
           }
-          return changed ? next : prev;
+          for (const pair of frameUrlPairs) {
+            if (pair.urls.length > 0 && pair.urls.every((u) => cachedSet.has(u))) {
+              next[pair.key] = true;
+            }
+          }
+          const prevKeys = Object.keys(prev);
+          const nextKeys = Object.keys(next);
+          if (
+            prevKeys.length === nextKeys.length &&
+            nextKeys.every((k) => prev[k] === next[k])
+          ) {
+            return prev;
+          }
+          return next;
         });
       } catch {
         // Ignore transient cache check failures
@@ -615,15 +643,18 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
     async (
       meta: RadarMetadataPayload,
       loadedFrame: RadarFrame,
-      loadedIdx: number
+      loadedIdx: number,
+      hadError = false
     ) => {
       const map = mapRef.current;
       if (!map) return;
 
       const loadedKey = getRadarFrameKey(meta.provider, loadedFrame);
-      setDownloadedKeys((prev) =>
-        prev[loadedKey] ? prev : { ...prev, [loadedKey]: true }
-      );
+      if (!hadError) {
+        setDownloadedKeys((prev) =>
+          prev[loadedKey] ? prev : { ...prev, [loadedKey]: true }
+        );
+      }
       void refreshDownloadedStatus(meta);
 
       if (isPlayingRef.current) return;
@@ -639,30 +670,18 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       abortPrefetchRef.current = controller;
       prefetchDoneKeyRef.current = queueKey;
 
-      let surrounding: number[];
-      if (meta.provider === 'dwd') {
-        // Load fast RADOLAN-RY past steps first (~250ms each), then forward forecast steps
-        const pastSteps: number[] = [];
-        const forwardSteps: number[] = [];
-        for (let step = 1; step <= DWD_PREFETCH_STEPS; step++) {
-          if (loadedIdx - step >= 0) pastSteps.push(loadedIdx - step);
-          if (loadedIdx + step < meta.frames.length) forwardSteps.push(loadedIdx + step);
-        }
-        surrounding =
-          loadedIdx <= meta.defaultFrameIndex
-            ? [...pastSteps, ...forwardSteps]
-            : buildSurroundingIndices(
-                meta.frames.length,
-                loadedIdx,
-                DWD_PREFETCH_STEPS
-              );
-      } else {
-        surrounding = buildSurroundingIndices(
-          meta.frames.length,
-          loadedIdx,
-          meta.frames.length
-        );
-      }
+      const surrounding =
+        meta.provider === 'dwd'
+          ? buildSurroundingIndices(
+              meta.frames.length,
+              loadedIdx,
+              meta.frames.length
+            )
+          : buildSurroundingIndices(
+              meta.frames.length,
+              loadedIdx,
+              meta.frames.length
+            );
 
       try {
         await prefetchFramesForMeta(meta, surrounding, controller.signal);
@@ -707,6 +726,10 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       if (isDisposed) return;
       abortPrefetchRef.current?.abort();
       prefetchDoneKeyRef.current = '';
+      if (viewportPrefetchTimerRef.current !== null) {
+        window.clearTimeout(viewportPrefetchTimerRef.current);
+        viewportPrefetchTimerRef.current = null;
+      }
       setPrefetchingKey(null);
     });
 
@@ -716,6 +739,37 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       setMapCenter([c.lat, c.lng]);
       prefetchDoneKeyRef.current = '';
       void refreshDownloadedStatus(metadataRef.current);
+
+      if (viewportPrefetchTimerRef.current !== null) {
+        window.clearTimeout(viewportPrefetchTimerRef.current);
+      }
+      viewportPrefetchTimerRef.current = window.setTimeout(() => {
+        viewportPrefetchTimerRef.current = null;
+        if (isDisposed || !mapRef.current) return;
+        const meta = metadataRef.current;
+        const cur = activeFrameRef.current;
+        if (meta && cur && !isPlayingRef.current) {
+          void handleActiveFrameLoaded(
+            meta,
+            cur.frame,
+            cur.idx,
+            activeLayerHadErrorRef.current
+          );
+        }
+      }, 180);
+    });
+
+    map.on('zoomend', () => {
+      if (isDisposed || !mapRef.current) return;
+      const curLayer = radarLayerRef.current;
+      if (
+        curLayer &&
+        !(curLayer instanceof L.ImageOverlay) &&
+        activeLayerHadErrorRef.current
+      ) {
+        activeLayerHadErrorRef.current = false;
+        (curLayer as L.TileLayer).redraw();
+      }
     });
 
     const ro = new ResizeObserver(() => {
@@ -729,6 +783,10 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
     return () => {
       isDisposed = true;
       abortPrefetchRef.current?.abort();
+      if (viewportPrefetchTimerRef.current !== null) {
+        window.clearTimeout(viewportPrefetchTimerRef.current);
+        viewportPrefetchTimerRef.current = null;
+      }
       ro.disconnect();
       try {
         map.remove();
@@ -737,10 +795,10 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       baseLayerRef.current = null;
       refLabelsLayerRef.current = null;
       radarLayerRef.current = null;
-      radarLayerKeyRef.current = '';
+      pendingRadarLayerRef.current = null;
       markersLayerRef.current = null;
     };
-  }, [refreshDownloadedStatus]);
+  }, [refreshDownloadedStatus, handleActiveFrameLoaded]);
 
   const baseTileConfig = useMemo(
     () => getBaseTileConfig(baseMapMode, settings?.theme || 'fluent-dark'),
@@ -774,7 +832,7 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
         maxZoom: 19,
         maxNativeZoom: baseTileConfig.maxZoom,
         zIndex: 1,
-        keepBuffer: 0,
+        keepBuffer: 2,
         updateWhenIdle: true,
         updateWhenZooming: false,
       });
@@ -786,7 +844,7 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
           pane: 'labelsOverlayPane',
           maxZoom: 19,
           maxNativeZoom: baseTileConfig.maxZoom,
-          keepBuffer: 0,
+          keepBuffer: 2,
           updateWhenIdle: true,
           updateWhenZooming: false,
         });
@@ -809,107 +867,168 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       ? metadata.frames[clampedFrameIndex]
       : null;
 
+  activeFrameRef.current = activeFrame
+    ? { frame: activeFrame, idx: clampedFrameIndex }
+    : null;
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !metadata || !activeFrame) {
+      if (map && pendingRadarLayerRef.current) {
+        map.removeLayer(pendingRadarLayerRef.current);
+        pendingRadarLayerRef.current = null;
+      }
       if (map && radarLayerRef.current) {
         map.removeLayer(radarLayerRef.current);
         radarLayerRef.current = null;
-        radarLayerKeyRef.current = '';
       }
       return;
     }
 
     let cancelled = false;
-    let activeLayer: L.TileLayer | L.TileLayer.WMS | null = null;
-    const onTilesLoaded = () => {
-      if (cancelled) return;
-      void handleActiveFrameLoaded(metadata, activeFrame, clampedFrameIndex);
+    let swapped = false;
+    let hadError = false;
+    let safetyTimer: number | null = null;
+    let incomingLayer: L.TileLayer | L.TileLayer.WMS | L.ImageOverlay | null = null;
+
+    if (pendingRadarLayerRef.current) {
+      try {
+        map.removeLayer(pendingRadarLayerRef.current);
+      } catch {}
+      pendingRadarLayerRef.current = null;
+    }
+
+    const finalizeSwap = () => {
+      if (cancelled || swapped || !incomingLayer) return;
+      swapped = true;
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+      try {
+        incomingLayer.setOpacity(opacityRef.current);
+      } catch {}
+      const prevLayer = radarLayerRef.current;
+      if (prevLayer && prevLayer !== incomingLayer) {
+        try {
+          if (map.hasLayer(prevLayer)) {
+            map.removeLayer(prevLayer);
+          }
+        } catch {}
+      }
+      radarLayerRef.current = incomingLayer;
+      pendingRadarLayerRef.current = null;
+      activeLayerHadErrorRef.current = hadError;
+      setFrameReadySeq((s) => s + 1);
+      void handleActiveFrameLoaded(metadata, activeFrame, clampedFrameIndex, hadError);
     };
 
-    const activeWmsLayer = activeFrame.wmsLayer || metadata.wmsLayer;
-    if (metadata.provider === 'dwd' && metadata.wmsUrl && activeWmsLayer) {
-      const key = `dwd:${metadata.wmsUrl}`;
-      if (radarLayerRef.current && radarLayerKeyRef.current === key) {
-        const wms = radarLayerRef.current as L.TileLayer.WMS;
-        activeLayer = wms;
-        wms.on('load', onTilesLoaded);
-        wms.setOpacity(opacityRef.current);
-        wms.setParams(
-          { layers: activeWmsLayer, TIME: activeFrame.isoTime } as any,
-          false
-        );
-      } else {
-        if (radarLayerRef.current) {
-          map.removeLayer(radarLayerRef.current);
-        }
-        const wms = createProxiedWmsLayer(metadata.wmsUrl, {
-          layers: activeWmsLayer,
-          format: 'image/png',
-          transparent: true,
-          version: '1.3.0',
-          tileSize: 512,
-          keepBuffer: 0,
-          updateWhenIdle: true,
-          updateWhenZooming: false,
-          bounds: DWD_LATLNG_BOUNDS,
-          pane: 'radarPane',
-          opacity: opacityRef.current,
-          zIndex: 10,
-          attribution: metadata.attribution,
-          TIME: activeFrame.isoTime,
-        });
-        activeLayer = wms;
-        wms.on('load', onTilesLoaded);
-        wms.addTo(map);
-        radarLayerRef.current = wms;
-        radarLayerKeyRef.current = key;
-      }
+    const onLayerLoad = () => {
+      finalizeSwap();
+    };
+    const onLayerError = () => {
+      hadError = true;
+    };
+
+    if (activeFrame.imageUrl) {
+      const overlayUrl = toProxyTileUrl(
+        activeFrame.imageUrl,
+        metadata.cacheProxyUrl,
+        metadata.cacheProxyToken
+      );
+      const bounds = metadata.overlayBounds
+        ? L.latLngBounds(metadata.overlayBounds[0], metadata.overlayBounds[1])
+        : DWD_LATLNG_BOUNDS;
+      const overlay = L.imageOverlay(overlayUrl, bounds, {
+        pane: 'radarPane',
+        opacity: 0,
+        zIndex: 10,
+        attribution: metadata.attribution,
+      });
+      incomingLayer = overlay;
+      pendingRadarLayerRef.current = overlay;
+      overlay.on('load', onLayerLoad);
+      overlay.on('error', () => {
+        hadError = true;
+        finalizeSwap();
+      });
+      overlay.addTo(map);
+      safetyTimer = window.setTimeout(finalizeSwap, 4000);
+    } else if (
+      metadata.provider === 'dwd' &&
+      metadata.wmsUrl &&
+      (activeFrame.wmsLayer || metadata.wmsLayer)
+    ) {
+      const activeWmsLayer = activeFrame.wmsLayer || metadata.wmsLayer!;
+      const wms = createProxiedWmsLayer(metadata.wmsUrl, {
+        layers: activeWmsLayer,
+        format: 'image/png',
+        transparent: true,
+        version: '1.3.0',
+        tileSize: 512,
+        keepBuffer: 2,
+        updateWhenIdle: false,
+        updateWhenZooming: false,
+        bounds: DWD_LATLNG_BOUNDS,
+        pane: 'radarPane',
+        opacity: 0,
+        zIndex: 10,
+        attribution: metadata.attribution,
+        TIME: activeFrame.isoTime,
+      });
+      incomingLayer = wms;
+      pendingRadarLayerRef.current = wms;
+      wms.on('load', onLayerLoad);
+      wms.on('tileerror', onLayerError);
+      wms.addTo(map);
+      safetyTimer = window.setTimeout(finalizeSwap, 4500);
     } else if (
       metadata.provider === 'rainviewer' &&
       metadata.host &&
       activeFrame.tilePath
     ) {
       const tileUrl = `${metadata.host}${activeFrame.tilePath}/256/{z}/{x}/{y}/2/1_1.png`;
-      const key = `rainviewer:${metadata.host}`;
-      if (radarLayerRef.current && radarLayerKeyRef.current === key) {
-        const tl = radarLayerRef.current as L.TileLayer;
-        activeLayer = tl;
-        tl.on('load', onTilesLoaded);
-        tl.setOpacity(opacityRef.current);
-        tl.setUrl(tileUrl, false);
+      const tl = createProxiedTileLayer(tileUrl, {
+        tileSize: 256,
+        maxNativeZoom: metadata.maxNativeZoom || 7,
+        maxZoom: 16,
+        keepBuffer: 2,
+        updateWhenIdle: false,
+        updateWhenZooming: false,
+        pane: 'radarPane',
+        opacity: 0,
+        zIndex: 10,
+        attribution: metadata.attribution,
+      });
+      incomingLayer = tl;
+      pendingRadarLayerRef.current = tl;
+      tl.on('load', onLayerLoad);
+      tl.on('tileerror', onLayerError);
+      tl.addTo(map);
+      if (!(tl as any)._loading) {
+        finalizeSwap();
       } else {
-        if (radarLayerRef.current) {
-          map.removeLayer(radarLayerRef.current);
-        }
-        const tl = createProxiedTileLayer(tileUrl, {
-          tileSize: 256,
-          maxNativeZoom: metadata.maxNativeZoom || 7,
-          maxZoom: 16,
-          keepBuffer: 0,
-          updateWhenIdle: true,
-          updateWhenZooming: false,
-          pane: 'radarPane',
-          opacity: opacityRef.current,
-          zIndex: 10,
-          attribution: metadata.attribution,
-        });
-        activeLayer = tl;
-        tl.on('load', onTilesLoaded);
-        tl.addTo(map);
-        radarLayerRef.current = tl;
-        radarLayerKeyRef.current = key;
+        safetyTimer = window.setTimeout(finalizeSwap, 3500);
       }
-    }
-
-    if (activeLayer && !(activeLayer as any)._loading) {
-      onTilesLoaded();
     }
 
     return () => {
       cancelled = true;
-      if (activeLayer) {
-        activeLayer.off('load', onTilesLoaded);
+      if (safetyTimer !== null) {
+        window.clearTimeout(safetyTimer);
+      }
+      if (incomingLayer) {
+        incomingLayer.off('load', onLayerLoad);
+        incomingLayer.off('error');
+        incomingLayer.off('tileerror', onLayerError);
+        if (!swapped && map.hasLayer(incomingLayer)) {
+          try {
+            map.removeLayer(incomingLayer);
+          } catch {}
+        }
+      }
+      if (pendingRadarLayerRef.current === incomingLayer) {
+        pendingRadarLayerRef.current = null;
       }
     };
   }, [metadata, activeFrame, clampedFrameIndex, handleActiveFrameLoaded]);
@@ -1039,16 +1158,22 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
     }
   }, [stations, settings, onOpenInChart]);
 
-  // Frame animation playback loop
+  // Frame animation playback loop (waits until current frame finishes loading so slow zoom levels don't skip blank frames)
   useEffect(() => {
     if (!isPlaying || !metadata || metadata.frames.length <= 1) return;
-    const timer = window.setInterval(() => {
+    const isStillLoading = pendingRadarLayerRef.current !== null;
+    const delayMs = isStillLoading
+      ? 4200
+      : metadata.provider === 'dwd'
+      ? 350
+      : 700;
+    const timer = window.setTimeout(() => {
       setFrameIndex((prev) =>
         metadata.frames.length > 0 ? (prev + 1) % metadata.frames.length : 0
       );
-    }, 750);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, metadata]);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, clampedFrameIndex, frameReadySeq, metadata]);
 
   const handleCenterOnStation = () => {
     const map = mapRef.current;

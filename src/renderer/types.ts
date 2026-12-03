@@ -623,6 +623,7 @@ export interface RadarFrame {
   kind: 'past' | 'now' | 'forecast';
   tilePath?: string;
   wmsLayer?: string;
+  imageUrl?: string;
 }
 
 /** Radar timeline metadata, proxy coordinates, and layer attribution for the map view. */
@@ -634,6 +635,7 @@ export interface RadarMetadataPayload {
   host?: string;
   wmsUrl?: string;
   wmsLayer?: string;
+  overlayBounds?: [[number, number], [number, number]];
   maxNativeZoom: number;
   frames: RadarFrame[];
   defaultFrameIndex: number;
