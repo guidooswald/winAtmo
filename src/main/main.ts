@@ -86,6 +86,7 @@ import {
   getRadarMetadata,
   stopRadarCacheServer,
 } from './radarService';
+import { resolveWeathermapUrl } from './weathermapUrl';
 /**
  * @module main/main
  * Electron main-process entrypoint managing application lifecycle, BrowserWindows,
@@ -2340,6 +2341,30 @@ const MICROSOFT_STORE_WEB_URL =
       }
     } catch {}
   });
+
+  handleTrustedIpc(
+    'shell:open-weathermap',
+    async (
+      _e,
+      payload?: {
+        stationId?: string;
+        lat?: number;
+        lon?: number;
+        zoom?: number;
+      }
+    ) => {
+      try {
+        const url = await resolveWeathermapUrl(payload ?? {});
+        const parsed = new URL(url);
+        if (
+          parsed.protocol === 'https:' &&
+          parsed.hostname === 'weathermap.netatmo.com'
+        ) {
+          await shell.openExternal(parsed.toString());
+        }
+      } catch {}
+    }
+  );
 
   handleTrustedIpc('shell:open-store-review', async () => {
     try {

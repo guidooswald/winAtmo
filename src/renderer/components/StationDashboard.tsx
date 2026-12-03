@@ -53,17 +53,42 @@ declare const __APP_BUILD__: number | undefined;
 declare const __APP_COMMIT__: string | undefined;
 declare const __APP_DATE__: string | undefined;
 
-/** Builds a Netatmo Weathermap URL centered on the station's geographic coordinates when available. */
-function getWeathermapUrl(station: WeatherStation): string {
-  const loc = station.place?.location;
-  if (loc && Array.isArray(loc) && loc.length >= 2) {
-    const lon = Number(loc[0]);
-    const lat = Number(loc[1]);
-    if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-      return `https://weathermap.netatmo.com/?zoom=13&lat=${lat}&lng=${lon}&lon=${lon}`;
-    }
+const MAC_ADDRESS_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+
+/** Builds a fallback Netatmo Weathermap URL using supported query parameters (`stationid`, `zoom`). */
+function getWeathermapFallbackUrl(station: WeatherStation): string {
+  const stationId = station.id?.trim().toLowerCase();
+  if (stationId && MAC_ADDRESS_RE.test(stationId)) {
+    return `https://weathermap.netatmo.com/?stationid=${stationId}&zoom=13`;
   }
   return 'https://weathermap.netatmo.com/';
+}
+
+/** Opens Netatmo Weathermap centered on the station (or nearest public station when private/demo). */
+function openStationOnWeathermap(station: WeatherStation): void {
+  const loc = station.place?.location;
+  let lon: number | undefined;
+  let lat: number | undefined;
+  if (loc && Array.isArray(loc) && loc.length >= 2) {
+    const parsedLon = Number(loc[0]);
+    const parsedLat = Number(loc[1]);
+    if (Number.isFinite(parsedLat) && Number.isFinite(parsedLon)) {
+      lon = parsedLon;
+      lat = parsedLat;
+    }
+  }
+
+  if (typeof window.winatmo.openWeathermap === 'function') {
+    void window.winatmo.openWeathermap({
+      stationId: station.id,
+      lat,
+      lon,
+      zoom: 13,
+    });
+    return;
+  }
+
+  void window.winatmo.openExternal(getWeathermapFallbackUrl(station));
 }
 
 /** Orders a station's modules according to the user's persisted drag-and-drop tile order. */
@@ -378,7 +403,6 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
             : station.place?.location
               ? 'Weathermap'
               : null;
-        const weathermapUrl = getWeathermapUrl(station);
 
         return (
           <section key={station.id} className="station-section">
@@ -393,7 +417,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                       <button
                         type="button"
                         className="station-location-btn"
-                        onClick={() => window.winatmo.openExternal(weathermapUrl)}
+                        onClick={() => openStationOnWeathermap(station)}
                         title={`Open ${locationText} on Netatmo Weathermap`}
                       >
                         <MapPin size={12} className="location-pin-icon" />
@@ -412,7 +436,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                   <button
                     type="button"
                     className="meta-badge clickable"
-                    onClick={() => window.winatmo.openExternal(weathermapUrl)}
+                    onClick={() => openStationOnWeathermap(station)}
                     title={`${t('open_weathermap')} (${station.place.timezone})`}
                   >
                     <MapPin size={12} /> {station.place.timezone}

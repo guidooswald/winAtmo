@@ -134,6 +134,12 @@ export interface WinAtmoAPI {
   getSettings: () => Promise<UserSettings>;
   updateSettings: (partial: Partial<UserSettings>) => Promise<UserSettings>;
   openExternal: (url: string) => Promise<void>;
+  openWeathermap: (options: {
+    stationId?: string;
+    lat?: number;
+    lon?: number;
+    zoom?: number;
+  }) => Promise<void>;
   openStoreReview: () => Promise<void>;
 
   // Netatmo Security (Cameras & Events)
@@ -335,6 +341,8 @@ const api: WinAtmoAPI = {
   updateSettings: (partial: Partial<UserSettings>) =>
     ipcRenderer.invoke('settings:update', partial),
   openExternal: (url: string) => ipcRenderer.invoke('shell:open-external', url),
+  openWeathermap: (options) =>
+    ipcRenderer.invoke('shell:open-weathermap', options),
   openStoreReview: () => ipcRenderer.invoke('shell:open-store-review'),
 
   getCachedSecurityData: (homeId?: string) =>
