@@ -739,7 +739,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </select>
 
                 <select
-                  value={settings.refreshIntervalMinutes}
+                  value={Math.max(10, settings.refreshIntervalMinutes || 10)}
                   onChange={(e) =>
                     onUpdateSettings({
                       refreshIntervalMinutes: Number(e.target.value),
@@ -747,17 +747,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                   className="select-input"
                 >
-                  <option value={2}>Refresh every 2 min</option>
-                  <option value={5}>Refresh every 5 min</option>
                   <option value={10}>Refresh every 10 min (Default)</option>
                   <option value={15}>Refresh every 15 min</option>
                   <option value={30}>Refresh every 30 min</option>
+                  <option value={60}>Refresh every 60 min</option>
                 </select>
               </div>
               <small className="field-hint">
                 Netatmo Weather Stations upload measurements approximately every
-                10 minutes. This cycle also refreshes Security camera status &amp;
-                unseen events.
+                10 minutes. Keeping the interval at 10 minutes or higher stays
+                comfortably within Netatmo&apos;s 100 requests/hour API limit.
               </small>
             </div>
           </div>

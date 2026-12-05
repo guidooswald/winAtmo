@@ -59,6 +59,7 @@ export class NetatmoClient {
   private inFlightSecurityPromise: Promise<SecurityDataPayload> | null = null;
   private lastSecurityFetchAt = 0;
   private lastSecurityPayload: SecurityDataPayload | null = null;
+  private rateLimitedUntil = 0;
   private cameraUrlCache = new Map<
     string,
     { vpnUrl: string; localUrl?: string; isLocal: boolean; updatedAt: number }
@@ -88,8 +89,14 @@ export class NetatmoClient {
     this.hasSecurityCamerasCache = null;
     this.lastSecurityFetchAt = 0;
     this.lastSecurityPayload = null;
+    this.rateLimitedUntil = 0;
     this.cameraUrlCache.clear();
     this.allowedMediaOrigins.clear();
+  }
+
+  /** Returns true while Netatmo API requests are paused following a 429 rate-limit response. */
+  public isRateLimited(): boolean {
+    return Date.now() < this.rateLimitedUntil;
   }
 
   /** Checks whether a hostname resolves to a private, loopback, or link-local IP address. */
@@ -628,6 +635,20 @@ export class NetatmoClient {
       }
 
       if (res.status === 429) {
+        const retryAfterRaw = res.headers.get('retry-after');
+        const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+        const cooldownMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.max(
+                60_000,
+                Math.min(15 * 60 * 1000, Math.round(retryAfterSec * 1000))
+              )
+            : 5 * 60 * 1000;
+        this.rateLimitedUntil = Math.max(
+          this.rateLimitedUntil,
+          Date.now() + cooldownMs
+        );
+
         debugLogger.recordApiRequest({
           method,
           endpoint,
@@ -641,18 +662,26 @@ export class NetatmoClient {
           error: 'Rate limit exceeded (HTTP 429)',
           note: requestNote,
         });
+        if (!retried && (!Number.isFinite(retryAfterSec) || retryAfterSec <= 15)) {
+          debugLogger.log(
+            'warn',
+            'API',
+            `Rate limit HTTP 429 on /${endpoint} (${base}) — waiting 2500ms before retry (background cooldown ${Math.round(
+              cooldownMs / 1000
+            )}s)...`
+          );
+          await new Promise((r) => setTimeout(r, 2500));
+          return this.apiRequest(method, endpoint, params, true, requestNote, jsonBody);
+        }
         debugLogger.log(
           'warn',
           'API',
-          `Rate limit HTTP 429 on /${endpoint} (${base}) — waiting 2500ms before retry...`
+          `Rate limit HTTP 429 on /${endpoint} (${base}) — pausing scheduled sync for ${Math.round(
+            cooldownMs / 1000
+          )}s.`
         );
-        // Rate limit hit - wait 2.5 seconds and retry once
-        await new Promise((r) => setTimeout(r, 2500));
-        if (!retried) {
-          return this.apiRequest(method, endpoint, params, true, requestNote, jsonBody);
-        }
         throw new Error(
-          'Netatmo API rate limit reached. Please wait a moment before syncing again.'
+          'Netatmo API rate limit reached. Please wait a few minutes before syncing again.'
         );
       }
 
@@ -1367,12 +1396,12 @@ export class NetatmoClient {
               end: coverage.minTs,
             });
           }
-          // 2. Fetch forward delta only when Netatmo has newer telemetry than SQLite coverage
+          // 2. Fetch forward delta only once at least a full bucket (stepSeconds) has elapsed
           const latestModTs = module.dashboard?.time_utc || 0;
           const hasNewerModReading =
             latestModTs > 0
-              ? latestModTs > coverage.maxTs
-              : now > coverage.maxTs + Math.max(stepSeconds, 600);
+              ? latestModTs >= coverage.maxTs + stepSeconds
+              : now >= coverage.maxTs + Math.max(stepSeconds, 600);
           if (hasNewerModReading) {
             const forwardBegin = Math.max(
               requestedBegin,
@@ -1646,9 +1675,9 @@ export class NetatmoClient {
       }
       cursor = nextCursor;
 
-      // Gentle pacing (200ms between paginated calls) to stay well within Netatmo's 50 req / 10s limit
+      // Gentle pacing (350ms between paginated calls) to stay well within Netatmo's rate limits
       if (cursor < targetEnd) {
-        await new Promise((r) => setTimeout(r, 200));
+        await new Promise((r) => setTimeout(r, 350));
       }
     }
 
@@ -2295,6 +2324,7 @@ export class NetatmoClient {
     size?: number;
     offsetEventId?: string;
     force?: boolean;
+    forceTopology?: boolean;
   }): Promise<SecurityDataPayload> {
     const session = this.store.getSession();
     if (!session.loggedIn) {
@@ -2311,19 +2341,22 @@ export class NetatmoClient {
       (this.store.getSettings().refreshIntervalMinutes || 10) * 60 * 1000
     );
 
-    if (!options?.force && isDefaultRefresh) {
-      if (
-        this.hasSecurityCamerasCache &&
-        !this.hasSecurityCamerasCache.hasCameras &&
-        Date.now() - this.hasSecurityCamerasCache.checkedAt < 6 * 60 * 60 * 1000
-      ) {
-        return {
-          homes: [],
-          events: [],
-          fetchedAt: this.hasSecurityCamerasCache.checkedAt,
-        };
-      }
+    // Skip polling accounts confirmed to have zero cameras (6h TTL) unless topology refresh is explicitly forced
+    if (
+      !options?.forceTopology &&
+      isDefaultRefresh &&
+      this.hasSecurityCamerasCache &&
+      !this.hasSecurityCamerasCache.hasCameras &&
+      Date.now() - this.hasSecurityCamerasCache.checkedAt < 6 * 60 * 60 * 1000
+    ) {
+      return {
+        homes: [],
+        events: [],
+        fetchedAt: this.hasSecurityCamerasCache.checkedAt,
+      };
+    }
 
+    if (!options?.force && isDefaultRefresh) {
       if (
         this.lastSecurityFetchAt > 0 &&
         Date.now() - this.lastSecurityFetchAt < refreshMs
@@ -2353,7 +2386,9 @@ export class NetatmoClient {
       const personsById = new Map<string, string>();
 
       try {
-        const homesResp = await this.getHomesDataCached(Boolean(options?.force));
+        const homesResp = await this.getHomesDataCached(
+          Boolean(options?.forceTopology)
+        );
         const rawHomes: any[] = Array.isArray(homesResp?.body?.homes)
           ? homesResp.body.homes
           : [];

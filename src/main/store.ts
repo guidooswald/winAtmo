@@ -284,12 +284,20 @@ export class AppStore {
           ...parsedSettings,
         };
 
-        // Migrate legacy 5-minute default to the new 10-minute default once
-        if (!(parsed as any).migratedDefaultRefresh10) {
-          if (parsedSettings.refreshIntervalMinutes === 5) {
+        // Clamp legacy <10-minute intervals (e.g. 2 or 5 min) to 10 min for Netatmo's 100 req/hr limit
+        if (
+          !(parsed as any).migratedMinRefresh10 ||
+          !Number.isFinite(settings.refreshIntervalMinutes) ||
+          settings.refreshIntervalMinutes < 10
+        ) {
+          if (
+            !Number.isFinite(settings.refreshIntervalMinutes) ||
+            settings.refreshIntervalMinutes < 10
+          ) {
             settings.refreshIntervalMinutes = 10;
           }
           (parsed as any).migratedDefaultRefresh10 = true;
+          (parsed as any).migratedMinRefresh10 = true;
           try {
             fs.writeFileSync(
               this.filePath,
@@ -297,6 +305,7 @@ export class AppStore {
                 {
                   ...parsed,
                   migratedDefaultRefresh10: true,
+                  migratedMinRefresh10: true,
                   settings: {
                     ...parsedSettings,
                     refreshIntervalMinutes: settings.refreshIntervalMinutes,

@@ -347,6 +347,12 @@ function sanitizePartialSettings(input: unknown): Partial<UserSettings> {
       clean[key] = (input as Record<string, any>)[key];
     }
   }
+  if (clean.refreshIntervalMinutes !== undefined) {
+    clean.refreshIntervalMinutes = Math.max(
+      10,
+      Math.min(60, Math.round(Number(clean.refreshIntervalMinutes) || 10))
+    );
+  }
   return clean as Partial<UserSettings>;
 }
 
@@ -1603,6 +1609,15 @@ async function runFullSync(trigger: 'startup' | 'scheduled'): Promise<void> {
   const session = store.getSession();
   if (!session.loggedIn) return;
 
+  if (trigger === 'scheduled' && client.isRateLimited()) {
+    debugLogger.log(
+      'warn',
+      'Sync',
+      'Skipping scheduled background sync during Netatmo API rate-limit cooldown.'
+    );
+    return;
+  }
+
   if (store.getSettings().autoUpdateTokens !== false) {
     try {
       await client.autoRefreshToken();
@@ -1617,10 +1632,20 @@ async function runFullSync(trigger: 'startup' | 'scheduled'): Promise<void> {
     console.warn(`[Main] ${trigger} station sync error:`, err);
   }
 
+  if (client.isRateLimited()) {
+    debugLogger.log(
+      'warn',
+      'Sync',
+      'Skipping security refresh in current sync cycle due to Netatmo API rate-limit cooldown.'
+    );
+    return;
+  }
+
   try {
     const securityPayload = await client.fetchSecurityData({
       size: 40,
       force: true,
+      forceTopology: false,
     });
     broadcastToAllWindows('security:updated', securityPayload);
   } catch (secErr) {
@@ -1634,7 +1659,7 @@ function setupRefreshSchedule(): void {
     refreshTimer = null;
   }
 
-  const minutes = Math.max(1, store.getSettings().refreshIntervalMinutes || 10);
+  const minutes = Math.max(10, store.getSettings().refreshIntervalMinutes || 10);
   refreshTimer = setInterval(async () => {
     await runFullSync('scheduled');
   }, minutes * 60 * 1000);
@@ -2393,9 +2418,13 @@ const MICROSOFT_STORE_WEB_URL =
         size?: number;
         offsetEventId?: string;
         force?: boolean;
+        forceTopology?: boolean;
       }
     ) => {
-      return client.fetchSecurityData(options);
+      return client.fetchSecurityData({
+        ...options,
+        forceTopology: options?.forceTopology ?? Boolean(options?.force),
+      });
     }
   );
 
