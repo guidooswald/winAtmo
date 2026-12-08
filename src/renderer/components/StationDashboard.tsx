@@ -10,7 +10,13 @@ import {
   ArrowRight,
   ArrowUpRight,
   BatteryCharging,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
   CloudRain,
+  CloudSnow,
+  CloudSun,
   Compass,
   Cpu,
   Droplets,
@@ -23,6 +29,7 @@ import {
   Radio,
   RotateCcw,
   Star,
+  Sun,
   Thermometer,
   Volume2,
   Wifi,
@@ -31,11 +38,13 @@ import {
 import {
   MetricType,
   PinnedSensorItem,
+  StationForecastPayload,
   StationModule,
   UserSettings,
   WeatherStation,
 } from '../types';
 import {
+  convertMetricValue,
   extractLiveMetricValue,
   formatMetricValue,
   getCo2QualityBadge,
@@ -120,6 +129,35 @@ function getOrderedModules(
   return ordered;
 }
 
+/** Maps a WMO weather code to a compact Lucide icon, label, and visual tone class. */
+function getWmoForecastVisual(code: number): {
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  label: string;
+  tone: 'clear' | 'partly' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm';
+} {
+  if (code === 0) return { icon: Sun, label: 'Clear sky', tone: 'clear' };
+  if (code === 1 || code === 2) {
+    return { icon: CloudSun, label: 'Partly cloudy', tone: 'partly' };
+  }
+  if (code === 3) return { icon: Cloud, label: 'Overcast', tone: 'cloudy' };
+  if (code === 45 || code === 48) {
+    return { icon: CloudFog, label: 'Fog', tone: 'fog' };
+  }
+  if ((code >= 51 && code <= 57)) {
+    return { icon: CloudDrizzle, label: 'Drizzle', tone: 'rain' };
+  }
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) {
+    return { icon: CloudRain, label: 'Rain', tone: 'rain' };
+  }
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+    return { icon: CloudSnow, label: 'Snow', tone: 'snow' };
+  }
+  if (code >= 95 && code <= 99) {
+    return { icon: CloudLightning, label: 'Thunderstorm', tone: 'storm' };
+  }
+  return { icon: CloudSun, label: 'Mixed conditions', tone: 'partly' };
+}
+
 /** Props for {@link StationDashboard}. */
 interface StationDashboardProps {
   stations: WeatherStation[];
@@ -150,6 +188,9 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
     stationId: string;
     moduleId: string;
   } | null>(null);
+  const [forecastsByStation, setForecastsByStation] = useState<
+    Record<string, StationForecastPayload>
+  >({});
   const draggedTileRef = useRef<{
     stationId: string;
     moduleId: string;
@@ -176,6 +217,78 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  const stationCoordSignature = useMemo(
+    () =>
+      stations
+        .map((st) => {
+          const loc = st.place?.location;
+          if (!Array.isArray(loc) || loc.length < 2) return '';
+          const lon = Number(loc[0]);
+          const lat = Number(loc[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return '';
+          return `${st.id}@${lat.toFixed(3)},${lon.toFixed(3)}`;
+        })
+        .filter(Boolean)
+        .join('|'),
+    [stations]
+  );
+
+  useEffect(() => {
+    if (
+      !stationCoordSignature ||
+      typeof window.winatmo?.getStationForecast !== 'function'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const targets = stationCoordSignature
+      .split('|')
+      .filter(Boolean)
+      .map((entry) => {
+        const [stationId, coords] = entry.split('@');
+        const [latStr, lonStr] = (coords ?? '').split(',');
+        return {
+          stationId,
+          lat: Number(latStr),
+          lon: Number(lonStr),
+        };
+      })
+      .filter(
+        (item) =>
+          Boolean(item.stationId) &&
+          Number.isFinite(item.lat) &&
+          Number.isFinite(item.lon)
+      );
+
+    const loadForecasts = () => {
+      targets.forEach(({ stationId, lat, lon }) => {
+        window.winatmo
+          .getStationForecast({ lat, lon })
+          .then((payload) => {
+            if (
+              !cancelled &&
+              payload &&
+              Array.isArray(payload.days) &&
+              payload.days.length > 0
+            ) {
+              setForecastsByStation((prev) => ({
+                ...prev,
+                [stationId]: payload,
+              }));
+            }
+          })
+          .catch(() => {});
+      });
+    };
+
+    loadForecasts();
+    const timer = window.setInterval(loadForecasts, 30 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [stationCoordSignature]);
 
   useEffect(() => {
     let cancelled = false;
@@ -431,6 +544,68 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                     : ''}
                 </div>
               </div>
+              {forecastsByStation[station.id]?.days?.length ? (
+                <div
+                  className="station-forecast-strip"
+                  title={forecastsByStation[station.id].attribution}
+                >
+                  {forecastsByStation[station.id].days.map((day) => {
+                    const visual = getWmoForecastVisual(day.weatherCode);
+                    const Icon = visual.icon;
+                    const parsedDate = new Date(`${day.date}T12:00:00`);
+                    const dayLabel = Number.isNaN(parsedDate.getTime())
+                      ? day.date.slice(5)
+                      : formatDate(parsedDate, { weekday: 'short' });
+                    const maxVal = Math.round(
+                      convertMetricValue(day.tempMaxC, 'temperature', settings)
+                    );
+                    const minVal = Math.round(
+                      convertMetricValue(day.tempMinC, 'temperature', settings)
+                    );
+                    const precipText =
+                      typeof day.precipProbability === 'number' &&
+                      day.precipProbability >= 25
+                        ? `${day.precipProbability}%`
+                        : null;
+                    const tooltipParts = [
+                      `${dayLabel} (${day.date}): ${visual.label}`,
+                      `${maxVal}° / ${minVal}°`,
+                    ];
+                    if (typeof day.precipProbability === 'number') {
+                      tooltipParts.push(`Precip: ${day.precipProbability}%`);
+                    }
+                    if (typeof day.precipSumMm === 'number' && day.precipSumMm > 0) {
+                      tooltipParts.push(`${day.precipSumMm.toFixed(1)} mm`);
+                    }
+                    return (
+                      <div
+                        key={day.date}
+                        className="station-forecast-day"
+                        title={tooltipParts.join(' • ')}
+                      >
+                        <span className="station-forecast-weekday">
+                          {dayLabel}
+                        </span>
+                        <Icon
+                          size={15}
+                          className={`station-forecast-icon tone-${visual.tone}`}
+                        />
+                        <span className="station-forecast-temps">
+                          <strong>{maxVal}°</strong>
+                          <span className="station-forecast-low">
+                            {minVal}°
+                          </span>
+                        </span>
+                        {precipText && (
+                          <span className="station-forecast-precip">
+                            {precipText}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
               <div className="station-meta-badges">
                 {station.place?.timezone && (
                   <button

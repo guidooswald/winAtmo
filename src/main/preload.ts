@@ -22,6 +22,7 @@ import {
   SecurityVideoDownloadProgress,
   SetCameraFloodlightResult,
   SetPersonsAwayResult,
+  StationForecastPayload,
   StorageStats,
   StoredApiKeysInfo,
   SyncProgress,
@@ -141,6 +142,11 @@ export interface WinAtmoAPI {
     zoom?: number;
   }) => Promise<void>;
   openStoreReview: () => Promise<void>;
+  getStationForecast: (options: {
+    lat: number;
+    lon: number;
+    force?: boolean;
+  }) => Promise<StationForecastPayload>;
 
   // Netatmo Security (Cameras & Events)
   getCachedSecurityData: (homeId?: string) => Promise<SecurityDataPayload>;
@@ -344,6 +350,8 @@ const api: WinAtmoAPI = {
   openWeathermap: (options) =>
     ipcRenderer.invoke('shell:open-weathermap', options),
   openStoreReview: () => ipcRenderer.invoke('shell:open-store-review'),
+  getStationForecast: (options) =>
+    ipcRenderer.invoke('weather:get-forecast', options),
 
   getCachedSecurityData: (homeId?: string) =>
     ipcRenderer.invoke('security:get-cached', homeId),

@@ -3,7 +3,13 @@
  * Top-level renderer router, multi-window entry dispatcher, and main application state shell.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -12,6 +18,7 @@ import {
   CloudSun,
   Database,
   ExternalLink,
+  Gauge,
   Globe,
   KeyRound,
   LayoutDashboard,
@@ -150,8 +157,11 @@ const MainStudioApp: React.FC = () => {
       | 'lastRateLimitAt'
       | 'lastRateLimitEndpoint'
       | 'lastRateLimitMessage'
+      | 'hourlyApiRequests'
+      | 'hourlyApiLimit'
+      | 'hourlyOldestRequestAt'
     >
-  >({ rateLimitHits: 0 });
+  >({ rateLimitHits: 0, hourlyApiRequests: 0, hourlyApiLimit: 100 });
   const [authBannerError, setAuthBannerError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [showInlineAuth, setShowInlineAuth] = useState<boolean>(false);
@@ -225,7 +235,19 @@ const MainStudioApp: React.FC = () => {
       setActiveTab('charts');
     });
 
+    const quotaDecayTimer = window.setInterval(() => {
+      window.winatmo
+        .getDebugSnapshot?.()
+        .then((snap) => {
+          if (snap?.stats) {
+            setRateLimitStats(snap.stats);
+          }
+        })
+        .catch(() => {});
+    }, 30_000);
+
     return () => {
+      window.clearInterval(quotaDecayTimer);
       unsubStations();
       unsubAccount?.();
       unsubProgress();
@@ -414,6 +436,9 @@ interface MainStudioShellProps {
     | 'lastRateLimitAt'
     | 'lastRateLimitEndpoint'
     | 'lastRateLimitMessage'
+    | 'hourlyApiRequests'
+    | 'hourlyApiLimit'
+    | 'hourlyOldestRequestAt'
   >;
   authBannerError: string | null;
   setAuthBannerError: (err: string | null) => void;
@@ -494,11 +519,90 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
   const { t } = useI18n();
   const [rateLimitHovered, setRateLimitHovered] = useState(false);
   const rateLimitCloseTimerRef = useRef<number | null>(null);
+  const [quotaHovered, setQuotaHovered] = useState(false);
+  const quotaCloseTimerRef = useRef<number | null>(null);
+  const [navIconsOnly, setNavIconsOnly] = useState(false);
+  const navIconsOnlyRef = useRef(false);
+  navIconsOnlyRef.current = navIconsOnly;
+  const fullNavWidthRef = useRef<number>(0);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const brandRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const rightControlsRef = useRef<HTMLDivElement | null>(null);
+
+  const evaluateNavCollapse = useCallback(() => {
+    const headerEl = headerRef.current;
+    const brandEl = brandRef.current;
+    const navEl = navRef.current;
+    const rightEl = rightControlsRef.current;
+    if (!headerEl || !brandEl || !navEl || !rightEl) return;
+
+    const headerRect = headerEl.getBoundingClientRect();
+    const brandRect = brandEl.getBoundingClientRect();
+    const navRect = navEl.getBoundingClientRect();
+    const rightRect = rightEl.getBoundingClientRect();
+    if (headerRect.width <= 0) return;
+
+    if (!navIconsOnlyRef.current) {
+      fullNavWidthRef.current = navRect.width;
+      const centerLeft = headerRect.left + (headerRect.width - navRect.width) / 2;
+      const centerRight = centerLeft + navRect.width;
+      if (centerLeft < brandRect.right + 14 || centerRight > rightRect.left - 14) {
+        navIconsOnlyRef.current = true;
+        setNavIconsOnly(true);
+      }
+    } else {
+      const neededWidth = fullNavWidthRef.current;
+      if (neededWidth > 0) {
+        const centerLeft = headerRect.left + (headerRect.width - neededWidth) / 2;
+        const centerRight = centerLeft + neededWidth;
+        if (centerLeft >= brandRect.right + 26 && centerRight <= rightRect.left - 26) {
+          navIconsOnlyRef.current = false;
+          setNavIconsOnly(false);
+        }
+      }
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    fullNavWidthRef.current = 0;
+    navIconsOnlyRef.current = false;
+    setNavIconsOnly(false);
+  }, [settings.language, settings.theme]);
+
+  useLayoutEffect(() => {
+    evaluateNavCollapse();
+    const ro = new ResizeObserver(() => {
+      evaluateNavCollapse();
+    });
+    if (headerRef.current) ro.observe(headerRef.current);
+    if (brandRef.current) ro.observe(brandRef.current);
+    if (navRef.current) ro.observe(navRef.current);
+    if (rightControlsRef.current) ro.observe(rightControlsRef.current);
+    window.addEventListener('resize', evaluateNavCollapse);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', evaluateNavCollapse);
+    };
+  }, [
+    evaluateNavCollapse,
+    navIconsOnly,
+    settings.language,
+    settings.theme,
+    account.loggedIn,
+    account.authMethod,
+    rateLimitStats.rateLimitHits,
+    settings.widgetEnabled,
+    syncProgress.active,
+  ]);
 
   useEffect(() => {
     return () => {
       if (rateLimitCloseTimerRef.current !== null) {
         window.clearTimeout(rateLimitCloseTimerRef.current);
+      }
+      if (quotaCloseTimerRef.current !== null) {
+        window.clearTimeout(quotaCloseTimerRef.current);
       }
     };
   }, []);
@@ -519,6 +623,43 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
       setRateLimitHovered(false);
     }, 180);
   };
+
+  const openQuotaPopover = () => {
+    if (quotaCloseTimerRef.current !== null) {
+      window.clearTimeout(quotaCloseTimerRef.current);
+      quotaCloseTimerRef.current = null;
+    }
+    setQuotaHovered(true);
+  };
+
+  const scheduleCloseQuotaPopover = () => {
+    if (quotaCloseTimerRef.current !== null) {
+      window.clearTimeout(quotaCloseTimerRef.current);
+    }
+    quotaCloseTimerRef.current = window.setTimeout(() => {
+      setQuotaHovered(false);
+    }, 180);
+  };
+
+  const hourlyLimit = Math.max(1, rateLimitStats.hourlyApiLimit || 100);
+  const hourlyCount = Math.max(0, rateLimitStats.hourlyApiRequests || 0);
+  const hourlyPct = Math.min(100, Math.round((hourlyCount / hourlyLimit) * 100));
+  const hourlyRemaining = Math.max(0, hourlyLimit - hourlyCount);
+  const hourlyTone =
+    hourlyPct >= 85 || hourlyCount >= hourlyLimit
+      ? 'tone-danger'
+      : hourlyPct >= 60
+      ? 'tone-warn'
+      : 'tone-ok';
+  const nextSlotMins = rateLimitStats.hourlyOldestRequestAt
+    ? Math.max(
+        1,
+        Math.ceil(
+          (rateLimitStats.hourlyOldestRequestAt + 60 * 60 * 1000 - Date.now()) /
+            60_000
+        )
+      )
+    : null;
   const primaryStation = stations.length > 0 ? stations[0] : undefined;
   const primaryStationName =
     primaryStation?.stationName || primaryStation?.homeName;
@@ -538,8 +679,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
       />
 
       {/* Top Navigation & Status Header */}
-      <header className="app-header">
-        <div className="brand-block">
+      <header className="app-header" ref={headerRef}>
+        <div className="brand-block" ref={brandRef}>
           <div className="brand-logo-icon">
             <CloudSun size={20} />
           </div>
@@ -551,10 +692,15 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
           </div>
         </div>
 
-        <nav className="main-nav-tabs">
+        <nav
+          className={`main-nav-tabs ${navIconsOnly ? 'icons-only' : ''}`}
+          ref={navRef}
+        >
           <button
             className={`nav-tab-btn ${activeTab === 'dashboard' ? 'active' : ''}`}
             onClick={() => setActiveTab('dashboard')}
+            title={t('nav_sensors')}
+            aria-label={t('nav_sensors')}
           >
             <LayoutDashboard size={15} />
             <span>{t('nav_sensors')}</span>
@@ -562,6 +708,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
           <button
             className={`nav-tab-btn ${activeTab === 'charts' ? 'active' : ''}`}
             onClick={() => setActiveTab('charts')}
+            title={t('nav_charts')}
+            aria-label={t('nav_charts')}
           >
             <LineChart size={15} />
             <span>{t('nav_charts')}</span>
@@ -569,6 +717,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
           <button
             className={`nav-tab-btn ${activeTab === 'map' ? 'active' : ''}`}
             onClick={() => setActiveTab('map')}
+            title={t('nav_map')}
+            aria-label={t('nav_map')}
           >
             <CloudRain size={15} />
             <span>{t('nav_map')}</span>
@@ -576,6 +726,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
           <button
             className={`nav-tab-btn ${activeTab === 'security' ? 'active' : ''}`}
             onClick={() => setActiveTab('security')}
+            title={t('nav_security')}
+            aria-label={t('nav_security')}
           >
             <Shield size={15} />
             <span>{t('nav_security')}</span>
@@ -583,13 +735,86 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
           <button
             className={`nav-tab-btn ${activeTab === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveTab('settings')}
+            title={t('nav_settings')}
+            aria-label={t('nav_settings')}
           >
             <Settings size={15} />
             <span>{t('nav_settings')}</span>
           </button>
         </nav>
 
-        <div className="header-right-controls">
+        <div className="header-right-controls" ref={rightControlsRef}>
+          {account.loggedIn && account.authMethod !== 'demo' && (
+            <div
+              className={`api-quota-wrap ${quotaHovered ? 'is-open' : ''}`}
+              onMouseEnter={openQuotaPopover}
+              onMouseLeave={scheduleCloseQuotaPopover}
+              onFocus={openQuotaPopover}
+              onBlur={scheduleCloseQuotaPopover}
+            >
+              <button
+                type="button"
+                className={`header-btn api-quota-btn ${hourlyTone}`}
+                onClick={() => window.winatmo?.openDebugWindow?.()}
+                aria-label={`Netatmo API requests in last 60 minutes: ${hourlyCount} of ${hourlyLimit}`}
+              >
+                <Gauge size={14} />
+                <span className="api-quota-count">
+                  {hourlyCount}/{hourlyLimit}
+                </span>
+                <span className="api-quota-mini-bar" aria-hidden="true">
+                  <span
+                    className="api-quota-mini-fill"
+                    style={{ width: `${hourlyPct}%` }}
+                  />
+                </span>
+              </button>
+
+              <div
+                className="api-quota-popover-bridge"
+                role="tooltip"
+                aria-hidden={!quotaHovered}
+              >
+                <div className="api-quota-popover">
+                  <div className="api-quota-popover-header">
+                    <span className={`api-quota-popover-title ${hourlyTone}`}>
+                      <Gauge size={13} />
+                      Netatmo API (Last 60m)
+                    </span>
+                    <span className="api-quota-popover-pct">
+                      {hourlyCount} / {hourlyLimit} ({hourlyPct}%)
+                    </span>
+                  </div>
+                  <div className="api-quota-progress-track">
+                    <div
+                      className={`api-quota-progress-fill ${hourlyTone}`}
+                      style={{ width: `${hourlyPct}%` }}
+                    />
+                  </div>
+                  <div className="api-quota-meta-row">
+                    <span>{hourlyRemaining} req remaining</span>
+                    <span>
+                      {nextSlotMins !== null
+                        ? `Oldest expires in ~${nextSlotMins}m`
+                        : 'Window empty'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="rate-limit-debug-link"
+                    onClick={() => {
+                      setQuotaHovered(false);
+                      window.winatmo?.openDebugWindow?.();
+                    }}
+                  >
+                    <Terminal size={12} />
+                    <span>Open Debug Window</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {rateLimitStats.rateLimitHits > 0 && (
             <div
               className={`rate-limit-warning-wrap ${

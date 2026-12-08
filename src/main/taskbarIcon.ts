@@ -53,18 +53,13 @@ export async function initTaskbarIconRenderer(): Promise<void> {
   }
 }
 
-/**
- * Resolves the target sensor reading from the cached stations according to user settings,
- * applying any configured custom taskbar text color override.
- */
-export function resolveTaskbarReading(
-  stations: WeatherStation[],
-  settings: UserSettings
+function applyTaskbarColorOverride(
+  reading: TaskbarReadingResult | null,
+  customColorInput?: string
 ): TaskbarReadingResult | null {
-  const reading = resolveRawTaskbarReading(stations, settings);
   if (!reading) return null;
 
-  const customColor = settings.taskbarTextColor?.trim();
+  const customColor = customColorInput?.trim();
   if (
     customColor &&
     customColor !== 'auto' &&
@@ -75,15 +70,43 @@ export function resolveTaskbarReading(
   return reading;
 }
 
-function resolveRawTaskbarReading(
+/**
+ * Resolves the target sensor reading from the cached stations according to user settings,
+ * applying any configured custom taskbar text color override.
+ */
+export function resolveTaskbarReading(
   stations: WeatherStation[],
   settings: UserSettings
+): TaskbarReadingResult | null {
+  const target = settings.taskbarSensorTarget || 'outdoor_temp';
+  const reading = resolveRawTaskbarReadingForTarget(stations, settings, target);
+  return applyTaskbarColorOverride(reading, settings.taskbarTextColor);
+}
+
+/**
+ * Resolves the optional second taskbar sensor reading when enabled in user settings,
+ * applying its configured text color override.
+ */
+export function resolveSecondaryTaskbarReading(
+  stations: WeatherStation[],
+  settings: UserSettings
+): TaskbarReadingResult | null {
+  if (settings.taskbarDisplayMode === 'icon' || !settings.taskbarSecondaryEnabled) {
+    return null;
+  }
+  const target = settings.taskbarSecondarySensorTarget || 'indoor_temp';
+  const reading = resolveRawTaskbarReadingForTarget(stations, settings, target);
+  return applyTaskbarColorOverride(reading, settings.taskbarSecondaryTextColor);
+}
+
+function resolveRawTaskbarReadingForTarget(
+  stations: WeatherStation[],
+  settings: UserSettings,
+  target: string
 ): TaskbarReadingResult | null {
   if (settings.taskbarDisplayMode === 'icon' || !stations || stations.length === 0) {
     return null;
   }
-
-  const target = settings.taskbarSensorTarget || 'outdoor_temp';
 
   // 1. Outdoor Temperature (Default)
   if (target === 'outdoor_temp') {

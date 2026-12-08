@@ -15,6 +15,14 @@ import {
 const MAX_LOGS = 500;
 const MAX_API_REQUESTS = 250;
 const MAX_RAW_BODY_CHARS = 60000;
+const NETATMO_HOURLY_RATE_LIMIT = 100;
+const HOURLY_WINDOW_MS = 60 * 60 * 1000;
+
+/** Returns true when a logged request targets Netatmo's rate-limited cloud REST API hosts. */
+function isNetatmoApiHost(baseHost: string): boolean {
+  const host = (baseHost || '').trim().toLowerCase();
+  return host === 'api.netatmo.com' || host === 'app.netatmo.net';
+}
 
 /** Redacts tokens, secrets, JSON secret properties, and camera VPN/LAN secret URLs from diagnostic text. */
 function redactSensitiveText(input: string): string {
@@ -122,6 +130,7 @@ function inferApiSource(endpoint: string, note?: string): DebugSourceDomain {
 export class DebugLogger {
   private logs: DebugLogEntry[] = [];
   private apiRequests: ApiRequestLogEntry[] = [];
+  private netatmoRequestTimestamps: number[] = [];
   private seq = 0;
   private listeners: Array<(event: DebugStreamEvent) => void> = [];
   private consoleAttached = false;
@@ -137,8 +146,29 @@ export class DebugLogger {
     averageTransferRateBps: 0,
     lastTransferRateBps: 0,
     rateLimitHits: 0,
+    hourlyApiRequests: 0,
+    hourlyApiLimit: NETATMO_HOURLY_RATE_LIMIT,
     startedAt: Date.now(),
   };
+
+  /** Prunes timestamps outside the rolling 60-minute window and returns current Netatmo quota usage. */
+  private getHourlyQuotaStats(now = Date.now()): Pick<
+    DebugTelemetryStats,
+    'hourlyApiRequests' | 'hourlyApiLimit' | 'hourlyOldestRequestAt'
+  > {
+    const cutoff = now - HOURLY_WINDOW_MS;
+    while (
+      this.netatmoRequestTimestamps.length > 0 &&
+      this.netatmoRequestTimestamps[0] < cutoff
+    ) {
+      this.netatmoRequestTimestamps.shift();
+    }
+    return {
+      hourlyApiRequests: this.netatmoRequestTimestamps.length,
+      hourlyApiLimit: NETATMO_HOURLY_RATE_LIMIT,
+      hourlyOldestRequestAt: this.netatmoRequestTimestamps[0],
+    };
+  }
 
   /** Subscribes to live log, API telemetry, and clear events. @returns Unsubscribe callback. */
   public subscribe(cb: (event: DebugStreamEvent) => void): () => void {
@@ -158,9 +188,12 @@ export class DebugLogger {
     }
   }
 
-  /** Returns a shallow copy of cumulative API telemetry statistics. */
+  /** Returns a shallow copy of cumulative API telemetry statistics including rolling 60m Netatmo usage. */
   public getStats(): DebugTelemetryStats {
-    return { ...this.stats };
+    return {
+      ...this.stats,
+      ...this.getHourlyQuotaStats(),
+    };
   }
 
   /** Returns a snapshot of buffered logs, API request traces, and statistics. */
@@ -168,11 +201,11 @@ export class DebugLogger {
     return {
       logs: [...this.logs],
       apiRequests: [...this.apiRequests],
-      stats: { ...this.stats },
+      stats: this.getStats(),
     };
   }
 
-  /** Clears buffered logs and API requests and resets cumulative telemetry counters. */
+  /** Clears buffered logs and API requests and resets cumulative telemetry counters (preserving the 60m quota window). */
   public clear(): void {
     this.logs = [];
     this.apiRequests = [];
@@ -186,6 +219,7 @@ export class DebugLogger {
       averageTransferRateBps: 0,
       lastTransferRateBps: 0,
       rateLimitHits: 0,
+      ...this.getHourlyQuotaStats(),
       startedAt: Date.now(),
     };
     this.emit({
@@ -277,6 +311,9 @@ export class DebugLogger {
     this.apiRequests.push(entry);
     if (this.apiRequests.length > MAX_API_REQUESTS) {
       this.apiRequests.shift();
+    }
+    if (isNetatmoApiHost(input.baseHost)) {
+      this.netatmoRequestTimestamps.push(entry.timestamp);
     }
 
     this.stats.totalRequests += 1;

@@ -74,6 +74,7 @@ import { securityMediaProxy } from './securityMediaProxy';
 import {
   initTaskbarIconRenderer,
   resolveTaskbarReading,
+  resolveSecondaryTaskbarReading,
   generateTaskbarIcon,
 } from './taskbarIcon';
 /**
@@ -86,6 +87,7 @@ import {
   getRadarMetadata,
   stopRadarCacheServer,
 } from './radarService';
+import { getStationForecast } from './forecastService';
 import { resolveWeathermapUrl } from './weathermapUrl';
 /**
  * @module main/main
@@ -124,6 +126,8 @@ let collapsedBoundsBeforeExpand: {
   height: number;
 } | null = null;
 let tray: Tray | null = null;
+let secondaryTray: Tray | null = null;
+let trayUpdateSeq = 0;
 let isQuitting = false;
 let refreshTimer: NodeJS.Timeout | null = null;
 
@@ -322,6 +326,9 @@ const ALLOWED_SETTINGS_KEYS = new Set<string>([
   'taskbarDisplayMode',
   'taskbarSensorTarget',
   'taskbarTextColor',
+  'taskbarSecondaryEnabled',
+  'taskbarSecondarySensorTarget',
+  'taskbarSecondaryTextColor',
   'oauthClientId',
   'storeApiKeysLocally',
   'autoUpdateTokens',
@@ -1393,33 +1400,61 @@ function createTrayNativeImage(): Electron.NativeImage {
 function updateTrayTooltipAndMenu(): void {
   if (!tray) return;
 
+  const updateSeq = ++trayUpdateSeq;
   const stations = store.getCachedStations();
   const settings = store.getSettings();
   const defaultIcon = createTrayNativeImage();
   const reading = resolveTaskbarReading(stations, settings);
+  const secondaryEnabled =
+    settings.taskbarDisplayMode !== 'icon' &&
+    Boolean(settings.taskbarSecondaryEnabled);
+  const secondaryReading = secondaryEnabled
+    ? resolveSecondaryTaskbarReading(stations, settings)
+    : null;
 
-  // Update System Tray icon and Window Taskbar Overlay
-  generateTaskbarIcon(reading, defaultIcon).then((iconImg) => {
+  if (secondaryEnabled) {
+    if (!secondaryTray || secondaryTray.isDestroyed()) {
+      secondaryTray = new Tray(defaultIcon);
+      secondaryTray.setTitle('winAtmo');
+      secondaryTray.setToolTip('winAtmo');
+      secondaryTray.on('click', () => {
+        showMainWindow();
+      });
+    }
+  } else if (secondaryTray) {
+    if (!secondaryTray.isDestroyed()) {
+      secondaryTray.destroy();
+    }
+    secondaryTray = null;
+  }
+
+  // Update System Tray icon(s) and Window Taskbar Overlay sequentially
+  void (async () => {
+    const primaryImg = await generateTaskbarIcon(reading, defaultIcon);
+    if (updateSeq !== trayUpdateSeq) return;
     if (tray && !tray.isDestroyed()) {
-      tray.setImage(iconImg);
+      tray.setImage(primaryImg);
     }
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (reading) {
-        mainWindow.setOverlayIcon(iconImg, reading.fullLabel);
+        mainWindow.setOverlayIcon(primaryImg, reading.fullLabel);
       } else {
         mainWindow.setOverlayIcon(null, '');
       }
     }
-  });
+    if (secondaryEnabled && secondaryTray && !secondaryTray.isDestroyed()) {
+      const secondaryImg = await generateTaskbarIcon(
+        secondaryReading,
+        defaultIcon
+      );
+      if (updateSeq !== trayUpdateSeq) return;
+      if (secondaryTray && !secondaryTray.isDestroyed()) {
+        secondaryTray.setImage(secondaryImg);
+      }
+    }
+  })();
 
-  const lines: string[] = [];
-  if (reading) {
-    lines.push(`${reading.fullLabel} • winAtmo`);
-    lines.push('─────────────────────');
-  } else {
-    lines.push('winAtmo');
-  }
-
+  const summaryLines: string[] = [];
   if (settings.pinnedSensors.length > 0 && stations.length > 0) {
     for (const pin of settings.pinnedSensors) {
       const st = stations.find((s) => s.id === pin.stationId);
@@ -1430,32 +1465,60 @@ function updateTrayTooltipAndMenu(): void {
           pin.metric,
           settings
         );
-        lines.push(`${mod.moduleName}: ${valStr}`);
+        summaryLines.push(`${mod.moduleName}: ${valStr}`);
       }
     }
   } else if (stations.length > 0) {
     const first = stations[0];
     for (const mod of first.modules.slice(0, 3)) {
       if (mod.dashboard?.Temperature !== undefined) {
-        lines.push(`${mod.moduleName}: ${mod.dashboard.Temperature.toFixed(1)}°C`);
+        summaryLines.push(
+          `${mod.moduleName}: ${mod.dashboard.Temperature.toFixed(1)}°C`
+        );
       }
     }
   } else {
-    lines.push('Not connected — Open to sign in');
+    summaryLines.push('Not connected — Open to sign in');
   }
 
-  tray.setToolTip(lines.join('\n'));
+  const primaryLines: string[] = [];
+  if (reading) {
+    primaryLines.push(`${reading.fullLabel} • winAtmo`);
+    if (secondaryReading) {
+      primaryLines.push(secondaryReading.fullLabel);
+    }
+    primaryLines.push('─────────────────────');
+  } else {
+    primaryLines.push('winAtmo');
+  }
+  primaryLines.push(...summaryLines);
+  tray.setToolTip(primaryLines.join('\n'));
+
+  if (secondaryTray && !secondaryTray.isDestroyed()) {
+    const secondaryLines: string[] = [
+      `${secondaryReading ? secondaryReading.fullLabel : 'Second Sensor'} • winAtmo`,
+      '─────────────────────',
+      ...summaryLines,
+    ];
+    secondaryTray.setToolTip(secondaryLines.join('\n'));
+  }
 
   const menuItems: Electron.MenuItemConstructorOptions[] = [];
 
-  if (reading) {
-    menuItems.push(
-      {
+  if (reading || secondaryReading) {
+    if (reading) {
+      menuItems.push({
         label: `Current: ${reading.fullLabel}`,
         enabled: false,
-      },
-      { type: 'separator' }
-    );
+      });
+    }
+    if (secondaryReading) {
+      menuItems.push({
+        label: `Second: ${secondaryReading.fullLabel}`,
+        enabled: false,
+      });
+    }
+    menuItems.push({ type: 'separator' });
   }
 
   menuItems.push(
@@ -1531,6 +1594,9 @@ function updateTrayTooltipAndMenu(): void {
 
   const contextMenu = Menu.buildFromTemplate(menuItems);
   tray.setContextMenu(contextMenu);
+  if (secondaryTray && !secondaryTray.isDestroyed()) {
+    secondaryTray.setContextMenu(contextMenu);
+  }
 }
 
 function formatPinnedReadingForTray(
@@ -2368,6 +2434,26 @@ const MICROSOFT_STORE_WEB_URL =
   });
 
   handleTrustedIpc(
+    'weather:get-forecast',
+    async (_e, options: { lat: number; lon: number; force?: boolean }) => {
+      const lat = Number(options?.lat);
+      const lon = Number(options?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return {
+          provider: 'open-meteo',
+          lat,
+          lon,
+          fetchedAt: Date.now(),
+          days: [],
+          attribution: 'Weather data by Open-Meteo.com (CC BY 4.0)',
+          error: 'Invalid station coordinates',
+        };
+      }
+      return getStationForecast(lat, lon, Boolean(options?.force));
+    }
+  );
+
+  handleTrustedIpc(
     'shell:open-weathermap',
     async (
       _e,
@@ -3012,6 +3098,14 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (secondaryTray && !secondaryTray.isDestroyed()) {
+    secondaryTray.destroy();
+  }
+  secondaryTray = null;
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy();
+  }
+  tray = null;
   securityMediaProxy.stop();
   stopRadarCacheServer();
   saveMainWindowBounds();

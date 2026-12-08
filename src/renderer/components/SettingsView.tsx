@@ -47,6 +47,276 @@ import {
 } from '../utils/themes';
 import { useI18n, LANGUAGES } from '../utils/i18n';
 
+const TASKBAR_COLOR_PRESETS = [
+  { hex: '#ffffff', label: 'White' },
+  { hex: '#38bdf8', label: 'Sky Blue' },
+  { hex: '#34d399', label: 'Emerald' },
+  { hex: '#fbbf24', label: 'Amber' },
+  { hex: '#f87171', label: 'Coral' },
+  { hex: '#a78bfa', label: 'Violet' },
+  { hex: '#0f172a', label: 'Dark Slate (for Light Taskbar)' },
+] as const;
+
+function resolveTaskbarPreview(
+  target: string,
+  textColor: string | undefined,
+  stations: WeatherStation[],
+  settings: UserSettings
+): { text: string; color: string; label: string } {
+  const resolveAutoPreview = () => {
+    const isF = settings.temperatureUnit === 'F';
+
+    if (target === 'outdoor_temp') {
+      for (const st of stations) {
+        const outdoor = st.modules.find(
+          (m) =>
+            (m.type === 'NAModule1' ||
+              m.moduleName.toLowerCase().includes('outdoor') ||
+              m.moduleName.toLowerCase().includes('aussen') ||
+              m.moduleName.toLowerCase().includes('ext')) &&
+            m.dashboard?.Temperature !== undefined
+        );
+        if (outdoor?.dashboard?.Temperature !== undefined) {
+          const t = outdoor.dashboard.Temperature;
+          const val = isF ? (t * 9) / 5 + 32 : t;
+          const color =
+            t < 0
+              ? '#7dd3fc'
+              : t < 15
+              ? '#38bdf8'
+              : t >= 28
+              ? '#f87171'
+              : t >= 23
+              ? '#fbbf24'
+              : '#34d399';
+          return {
+            text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
+            color,
+            label: `${outdoor.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
+          };
+        }
+      }
+      return {
+        text: isF ? '64.4' : '18.2',
+        color: '#34d399',
+        label: `Outside Temp: ${isF ? '64.4°F' : '18.2°C'}`,
+      };
+    }
+
+    if (target === 'indoor_temp') {
+      for (const st of stations) {
+        const main = st.modules.find(
+          (m) =>
+            (m.type === 'NAMain' || m.type === 'NAModule4') &&
+            m.dashboard?.Temperature !== undefined
+        );
+        if (main?.dashboard?.Temperature !== undefined) {
+          const t = main.dashboard.Temperature;
+          const val = isF ? (t * 9) / 5 + 32 : t;
+          const color =
+            t < 0
+              ? '#7dd3fc'
+              : t < 15
+              ? '#38bdf8'
+              : t >= 28
+              ? '#f87171'
+              : t >= 23
+              ? '#fbbf24'
+              : '#34d399';
+          return {
+            text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
+            color,
+            label: `${main.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
+          };
+        }
+      }
+      return {
+        text: isF ? '70.5' : '21.4',
+        color: '#34d399',
+        label: `Indoor Temp: ${isF ? '70.5°F' : '21.4°C'}`,
+      };
+    }
+
+    if (target === 'indoor_co2') {
+      for (const st of stations) {
+        const mod = st.modules.find((m) => m.dashboard?.CO2 !== undefined);
+        if (mod?.dashboard?.CO2 !== undefined) {
+          const co2 = mod.dashboard.CO2;
+          const text = co2 >= 1000 ? `${(co2 / 1000).toFixed(1)}k` : `${co2}`;
+          const color =
+            co2 >= 1500 ? '#f87171' : co2 >= 1000 ? '#fbbf24' : '#34d399';
+          return { text, color, label: `${mod.moduleName} CO₂: ${co2} ppm` };
+        }
+      }
+      return { text: '650', color: '#34d399', label: 'CO₂: 650 ppm' };
+    }
+
+    if (target === 'outdoor_humidity') {
+      for (const st of stations) {
+        const mod = st.modules.find(
+          (m) =>
+            (m.type === 'NAModule1' ||
+              m.moduleName.toLowerCase().includes('outdoor') ||
+              m.moduleName.toLowerCase().includes('aussen')) &&
+            m.dashboard?.Humidity !== undefined
+        );
+        if (mod?.dashboard?.Humidity !== undefined) {
+          const h = Math.round(mod.dashboard.Humidity);
+          const color = h < 30 ? '#fbbf24' : h > 65 ? '#60a5fa' : '#38bdf8';
+          return { text: `${h}%`, color, label: `${mod.moduleName} Humidity: ${h}%` };
+        }
+      }
+      return { text: '55%', color: '#38bdf8', label: 'Outdoor Humidity: 55%' };
+    }
+
+    if (target === 'indoor_humidity') {
+      for (const st of stations) {
+        const mod = st.modules.find(
+          (m) => m.type === 'NAMain' && m.dashboard?.Humidity !== undefined
+        );
+        if (mod?.dashboard?.Humidity !== undefined) {
+          const h = Math.round(mod.dashboard.Humidity);
+          const color = h < 30 ? '#fbbf24' : h > 65 ? '#60a5fa' : '#38bdf8';
+          return { text: `${h}%`, color, label: `${mod.moduleName} Humidity: ${h}%` };
+        }
+      }
+      return { text: '48%', color: '#38bdf8', label: 'Indoor Humidity: 48%' };
+    }
+
+    if (target === 'pressure') {
+      for (const st of stations) {
+        const mod = st.modules.find((m) => m.dashboard?.Pressure !== undefined);
+        if (mod?.dashboard?.Pressure !== undefined) {
+          const p = mod.dashboard.Pressure;
+          const text =
+            settings.pressureUnit === 'inHg' ? p.toFixed(1) : `${Math.round(p)}`;
+          return {
+            text,
+            color: '#a78bfa',
+            label: `Pressure: ${p.toFixed(1)} ${settings.pressureUnit}`,
+          };
+        }
+      }
+      return {
+        text: '1015',
+        color: '#a78bfa',
+        label: `Pressure: 1015 ${settings.pressureUnit}`,
+      };
+    }
+
+    if (target.includes('::')) {
+      const [stationId, moduleId, metric] = target.split('::');
+      const st = stations.find((s) => s.id === stationId);
+      const mod = st?.modules.find((m) => m.id === moduleId);
+      if (mod?.dashboard) {
+        const d = mod.dashboard as Record<string, any>;
+        const raw =
+          metric === 'temperature'
+            ? d.Temperature
+            : metric === 'humidity'
+            ? d.Humidity
+            : metric === 'co2'
+            ? d.CO2
+            : metric === 'pressure'
+            ? d.Pressure
+            : metric === 'noise'
+            ? d.Noise
+            : metric === 'rain'
+            ? d.Rain
+            : metric === 'windstrength'
+            ? d.WindStrength
+            : undefined;
+        if (raw !== undefined) {
+          if (metric === 'temperature') {
+            const val = isF ? (raw * 9) / 5 + 32 : raw;
+            const color =
+              raw < 0
+                ? '#7dd3fc'
+                : raw < 15
+                ? '#38bdf8'
+                : raw >= 28
+                ? '#f87171'
+                : raw >= 23
+                ? '#fbbf24'
+                : '#34d399';
+            return {
+              text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
+              color,
+              label: `${mod.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
+            };
+          }
+          if (metric === 'humidity') {
+            const h = Math.round(raw);
+            const color = h < 30 ? '#fbbf24' : h > 65 ? '#60a5fa' : '#38bdf8';
+            return { text: `${h}%`, color, label: `${mod.moduleName} Humidity: ${h}%` };
+          }
+          if (metric === 'co2') {
+            const text = raw >= 1000 ? `${(raw / 1000).toFixed(1)}k` : `${raw}`;
+            const color =
+              raw >= 1500 ? '#f87171' : raw >= 1000 ? '#fbbf24' : '#34d399';
+            return { text, color, label: `${mod.moduleName} CO₂: ${raw} ppm` };
+          }
+          if (metric === 'pressure') {
+            const text =
+              settings.pressureUnit === 'inHg' ? raw.toFixed(1) : `${Math.round(raw)}`;
+            return {
+              text,
+              color: '#a78bfa',
+              label: `${mod.moduleName} Pressure: ${raw.toFixed(1)} ${settings.pressureUnit}`,
+            };
+          }
+          if (metric === 'noise') {
+            const color = raw >= 65 ? '#f87171' : raw >= 50 ? '#fbbf24' : '#34d399';
+            return {
+              text: `${Math.round(raw)}`,
+              color,
+              label: `${mod.moduleName} Noise: ${Math.round(raw)} dB`,
+            };
+          }
+          if (metric === 'rain') {
+            const color = raw > 0 ? '#38bdf8' : '#cbd5e1';
+            return {
+              text: `${raw.toFixed(1)}`,
+              color,
+              label: `${mod.moduleName} Rain: ${raw.toFixed(1)} mm`,
+            };
+          }
+          if (metric === 'windstrength') {
+            const color = raw >= 35 ? '#f87171' : raw >= 15 ? '#38bdf8' : '#2dd4bf';
+            return {
+              text: `${Math.round(raw)}`,
+              color,
+              label: `${mod.moduleName} Wind: ${Math.round(raw)}`,
+            };
+          }
+          return {
+            text: `${Math.round(raw)}`,
+            color: '#38bdf8',
+            label: `${mod.moduleName}: ${raw}`,
+          };
+        }
+      }
+    }
+
+    return {
+      text: isF ? '64°' : '18°',
+      color: '#34d399',
+      label: `Outside Temp: ${isF ? '64.4°F' : '18.0°C'}`,
+    };
+  };
+
+  const base = resolveAutoPreview();
+  const customColor = textColor?.trim();
+  if (
+    customColor &&
+    customColor !== 'auto' &&
+    /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(customColor)
+  ) {
+    return { ...base, color: customColor };
+  }
+  return base;
+}
+
 /** Props for {@link SettingsView}. */
 interface SettingsViewProps {
   settings: UserSettings;
@@ -310,242 +580,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return list;
   }, [stations]);
 
-  // Live preview for taskbar icon badge
-  const previewInfo = useMemo(() => {
-    const resolveAutoPreview = () => {
-      const target = settings.taskbarSensorTarget || 'outdoor_temp';
-      const isF = settings.temperatureUnit === 'F';
+  // Live previews for primary & optional secondary taskbar icon badges
+  const previewInfo = useMemo(
+    () =>
+      resolveTaskbarPreview(
+        settings.taskbarSensorTarget || 'outdoor_temp',
+        settings.taskbarTextColor,
+        stations,
+        settings
+      ),
+    [stations, settings]
+  );
 
-    if (target === 'outdoor_temp') {
-      for (const st of stations) {
-        const outdoor = st.modules.find(
-          (m) =>
-            (m.type === 'NAModule1' ||
-              m.moduleName.toLowerCase().includes('outdoor') ||
-              m.moduleName.toLowerCase().includes('aussen') ||
-              m.moduleName.toLowerCase().includes('ext')) &&
-            m.dashboard?.Temperature !== undefined
-        );
-        if (outdoor?.dashboard?.Temperature !== undefined) {
-          const t = outdoor.dashboard.Temperature;
-          const val = isF ? (t * 9) / 5 + 32 : t;
-          const color =
-            t < 0
-              ? '#7dd3fc'
-              : t < 15
-              ? '#38bdf8'
-              : t >= 28
-              ? '#f87171'
-              : t >= 23
-              ? '#fbbf24'
-              : '#34d399';
-          return {
-            text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
-            color,
-            label: `${outdoor.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
-          };
-        }
-      }
-      return {
-        text: isF ? '64.4' : '18.2',
-        color: '#34d399',
-        label: `Outside Temp: ${isF ? '64.4°F' : '18.2°C'}`,
-      };
-    }
-
-    if (target === 'indoor_temp') {
-      for (const st of stations) {
-        const main = st.modules.find(
-          (m) =>
-            (m.type === 'NAMain' || m.type === 'NAModule4') &&
-            m.dashboard?.Temperature !== undefined
-        );
-        if (main?.dashboard?.Temperature !== undefined) {
-          const t = main.dashboard.Temperature;
-          const val = isF ? (t * 9) / 5 + 32 : t;
-          const color =
-            t < 0
-              ? '#7dd3fc'
-              : t < 15
-              ? '#38bdf8'
-              : t >= 28
-              ? '#f87171'
-              : t >= 23
-              ? '#fbbf24'
-              : '#34d399';
-          return {
-            text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
-            color,
-            label: `${main.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
-          };
-        }
-      }
-      return {
-        text: isF ? '70.5' : '21.4',
-        color: '#34d399',
-        label: `Indoor Temp: ${isF ? '70.5°F' : '21.4°C'}`,
-      };
-    }
-
-    if (target === 'indoor_co2') {
-      for (const st of stations) {
-        const mod = st.modules.find((m) => m.dashboard?.CO2 !== undefined);
-        if (mod?.dashboard?.CO2 !== undefined) {
-          const co2 = mod.dashboard.CO2;
-          const text = co2 >= 1000 ? `${(co2 / 1000).toFixed(1)}k` : `${co2}`;
-          const color =
-            co2 >= 1500 ? '#f87171' : co2 >= 1000 ? '#fbbf24' : '#34d399';
-          return { text, color, label: `${mod.moduleName} CO₂: ${co2} ppm` };
-        }
-      }
-      return { text: '650', color: '#34d399', label: 'CO₂: 650 ppm' };
-    }
-
-    if (target === 'outdoor_humidity' || target === 'indoor_humidity') {
-      for (const st of stations) {
-        const mod = st.modules.find((m) => m.dashboard?.Humidity !== undefined);
-        if (mod?.dashboard?.Humidity !== undefined) {
-          const h = Math.round(mod.dashboard.Humidity);
-          const color = h < 30 ? '#fbbf24' : h > 65 ? '#60a5fa' : '#38bdf8';
-          return { text: `${h}%`, color, label: `${mod.moduleName} Humidity: ${h}%` };
-        }
-      }
-      return { text: '55%', color: '#38bdf8', label: 'Humidity: 55%' };
-    }
-
-    if (target === 'pressure') {
-      for (const st of stations) {
-        const mod = st.modules.find((m) => m.dashboard?.Pressure !== undefined);
-        if (mod?.dashboard?.Pressure !== undefined) {
-          const p = mod.dashboard.Pressure;
-          const text =
-            settings.pressureUnit === 'inHg' ? p.toFixed(1) : `${Math.round(p)}`;
-          return {
-            text,
-            color: '#a78bfa',
-            label: `Pressure: ${p.toFixed(1)} ${settings.pressureUnit}`,
-          };
-        }
-      }
-      return {
-        text: '1015',
-        color: '#a78bfa',
-        label: `Pressure: 1015 ${settings.pressureUnit}`,
-      };
-    }
-
-    if (target.includes('::')) {
-      const [stationId, moduleId, metric] = target.split('::');
-      const st = stations.find((s) => s.id === stationId);
-      const mod = st?.modules.find((m) => m.id === moduleId);
-      if (mod?.dashboard) {
-        const d = mod.dashboard as Record<string, any>;
-        const raw =
-          metric === 'temperature'
-            ? d.Temperature
-            : metric === 'humidity'
-            ? d.Humidity
-            : metric === 'co2'
-            ? d.CO2
-            : metric === 'pressure'
-            ? d.Pressure
-            : metric === 'noise'
-            ? d.Noise
-            : metric === 'rain'
-            ? d.Rain
-            : metric === 'windstrength'
-            ? d.WindStrength
-            : undefined;
-        if (raw !== undefined) {
-          if (metric === 'temperature') {
-            const val = isF ? (raw * 9) / 5 + 32 : raw;
-            const color =
-              raw < 0
-                ? '#7dd3fc'
-                : raw < 15
-                ? '#38bdf8'
-                : raw >= 28
-                ? '#f87171'
-                : raw >= 23
-                ? '#fbbf24'
-                : '#34d399';
-            return {
-              text: val >= 100 || val <= -100 ? `${Math.round(val)}` : val.toFixed(1),
-              color,
-              label: `${mod.moduleName}: ${val.toFixed(1)}°${settings.temperatureUnit}`,
-            };
-          }
-          if (metric === 'humidity') {
-            const h = Math.round(raw);
-            const color = h < 30 ? '#fbbf24' : h > 65 ? '#60a5fa' : '#38bdf8';
-            return { text: `${h}%`, color, label: `${mod.moduleName} Humidity: ${h}%` };
-          }
-          if (metric === 'co2') {
-            const text = raw >= 1000 ? `${(raw / 1000).toFixed(1)}k` : `${raw}`;
-            const color =
-              raw >= 1500 ? '#f87171' : raw >= 1000 ? '#fbbf24' : '#34d399';
-            return { text, color, label: `${mod.moduleName} CO₂: ${raw} ppm` };
-          }
-          if (metric === 'pressure') {
-            const text =
-              settings.pressureUnit === 'inHg' ? raw.toFixed(1) : `${Math.round(raw)}`;
-            return {
-              text,
-              color: '#a78bfa',
-              label: `${mod.moduleName} Pressure: ${raw.toFixed(1)} ${settings.pressureUnit}`,
-            };
-          }
-          if (metric === 'noise') {
-            const color = raw >= 65 ? '#f87171' : raw >= 50 ? '#fbbf24' : '#34d399';
-            return {
-              text: `${Math.round(raw)}`,
-              color,
-              label: `${mod.moduleName} Noise: ${Math.round(raw)} dB`,
-            };
-          }
-          if (metric === 'rain') {
-            const color = raw > 0 ? '#38bdf8' : '#cbd5e1';
-            return {
-              text: `${raw.toFixed(1)}`,
-              color,
-              label: `${mod.moduleName} Rain: ${raw.toFixed(1)} mm`,
-            };
-          }
-          if (metric === 'windstrength') {
-            const color = raw >= 35 ? '#f87171' : raw >= 15 ? '#38bdf8' : '#2dd4bf';
-            return {
-              text: `${Math.round(raw)}`,
-              color,
-              label: `${mod.moduleName} Wind: ${Math.round(raw)}`,
-            };
-          }
-          return {
-            text: `${Math.round(raw)}`,
-            color: '#38bdf8',
-            label: `${mod.moduleName}: ${raw}`,
-          };
-        }
-      }
-    }
-
-      return {
-        text: isF ? '64°' : '18°',
-        color: '#34d399',
-        label: `Outside Temp: ${isF ? '64.4°F' : '18.0°C'}`,
-      };
-    };
-
-    const base = resolveAutoPreview();
-    const customColor = settings.taskbarTextColor?.trim();
-    if (
-      customColor &&
-      customColor !== 'auto' &&
-      /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(customColor)
-    ) {
-      return { ...base, color: customColor };
-    }
-    return base;
-  }, [stations, settings]);
+  const secondaryPreviewInfo = useMemo(
+    () =>
+      resolveTaskbarPreview(
+        settings.taskbarSecondarySensorTarget || 'indoor_temp',
+        settings.taskbarSecondaryTextColor,
+        stations,
+        settings
+      ),
+    [stations, settings]
+  );
 
   const earliestStationSetup =
     stations.length > 0
@@ -1076,197 +1132,334 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {settings.taskbarDisplayMode !== 'icon' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 260 }}>
-                  <label style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Target Sensor Reading
-                  </label>
-                  <select
-                    className="select-input"
-                    style={{ width: '100%', padding: '7px 10px', borderRadius: 6 }}
-                    value={settings.taskbarSensorTarget || 'outdoor_temp'}
-                    onChange={(e) => onUpdateSettings({ taskbarSensorTarget: e.target.value })}
+              {(
+                [
+                  {
+                    key: 'primary',
+                    sensorLabel: 'Target Sensor Reading',
+                    targetValue: settings.taskbarSensorTarget || 'outdoor_temp',
+                    onTargetChange: (val: string) =>
+                      onUpdateSettings({ taskbarSensorTarget: val }),
+                    preview: previewInfo,
+                    colorLabel: 'Value Text Color',
+                    colorValue: settings.taskbarTextColor,
+                    onColorChange: (val: string) =>
+                      onUpdateSettings({ taskbarTextColor: val }),
+                    header: null,
+                  },
+                  {
+                    key: 'secondary',
+                    sensorLabel: 'Second Sensor Reading',
+                    targetValue:
+                      settings.taskbarSecondarySensorTarget || 'indoor_temp',
+                    onTargetChange: (val: string) =>
+                      onUpdateSettings({ taskbarSecondarySensorTarget: val }),
+                    preview: secondaryPreviewInfo,
+                    colorLabel: 'Second Value Text Color',
+                    colorValue: settings.taskbarSecondaryTextColor,
+                    onColorChange: (val: string) =>
+                      onUpdateSettings({ taskbarSecondaryTextColor: val }),
+                    header: (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <label
+                            style={{
+                              fontWeight: 600,
+                              fontSize: '12.5px',
+                              display: 'block',
+                            }}
+                          >
+                            Second Taskbar Sensor Reading
+                          </label>
+                          <small className="field-hint">
+                            Optional second live reading in the system tray (on Windows 11, drag it out of the tray overflow menu once to pin it).
+                          </small>
+                        </div>
+                        <div className="inline-input-row" style={{ marginTop: 0 }}>
+                          <button
+                            type="button"
+                            className={`pill-btn ${
+                              !settings.taskbarSecondaryEnabled ? 'active' : ''
+                            }`}
+                            onClick={() =>
+                              onUpdateSettings({ taskbarSecondaryEnabled: false })
+                            }
+                          >
+                            Off
+                          </button>
+                          <button
+                            type="button"
+                            className={`pill-btn ${
+                              settings.taskbarSecondaryEnabled ? 'active' : ''
+                            }`}
+                            onClick={() =>
+                              onUpdateSettings({ taskbarSecondaryEnabled: true })
+                            }
+                          >
+                            Enabled
+                          </button>
+                        </div>
+                      </div>
+                    ),
+                  },
+                ] as const
+              ).map((slot, slotIdx) => {
+                const showSlotControls =
+                  slot.key === 'primary' ||
+                  Boolean(settings.taskbarSecondaryEnabled);
+                return (
+                  <div
+                    key={slot.key}
+                    style={
+                      slotIdx > 0
+                        ? {
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 12,
+                            marginTop: 6,
+                            paddingTop: 14,
+                            borderTop: '1px dashed var(--border-subtle)',
+                          }
+                        : { display: 'flex', flexDirection: 'column', gap: 12 }
+                    }
                   >
-                    <optgroup label="Standard Presets">
-                      <option value="outdoor_temp">Outside Temperature (Default)</option>
-                      <option value="indoor_temp">Indoor Temperature (Main Station)</option>
-                      <option value="indoor_co2">Indoor CO₂ (Main Station)</option>
-                      <option value="outdoor_humidity">Outdoor Humidity</option>
-                      <option value="indoor_humidity">Indoor Humidity</option>
-                      <option value="pressure">Barometric Pressure</option>
-                    </optgroup>
-                    {stationSensorOptions.length > 0 && (
-                      <optgroup label="Connected Station Sensors">
-                        {stationSensorOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </optgroup>
+                    {slot.header}
+                    {showSlotControls && (
+                      <>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: 260 }}>
+                            <label
+                              style={{
+                                fontSize: '11px',
+                                color: 'var(--text-muted)',
+                                display: 'block',
+                                marginBottom: 4,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.04em',
+                              }}
+                            >
+                              {slot.sensorLabel}
+                            </label>
+                            <select
+                              className="select-input"
+                              style={{
+                                width: '100%',
+                                padding: '7px 10px',
+                                borderRadius: 6,
+                              }}
+                              value={slot.targetValue}
+                              onChange={(e) =>
+                                slot.onTargetChange(e.target.value)
+                              }
+                            >
+                              <optgroup label="Standard Presets">
+                                <option value="outdoor_temp">
+                                  Outside Temperature (Default)
+                                </option>
+                                <option value="indoor_temp">
+                                  Indoor Temperature (Main Station)
+                                </option>
+                                <option value="indoor_co2">
+                                  Indoor CO₂ (Main Station)
+                                </option>
+                                <option value="outdoor_humidity">
+                                  Outdoor Humidity
+                                </option>
+                                <option value="indoor_humidity">
+                                  Indoor Humidity
+                                </option>
+                                <option value="pressure">
+                                  Barometric Pressure
+                                </option>
+                              </optgroup>
+                              {stationSensorOptions.length > 0 && (
+                                <optgroup label="Connected Station Sensors">
+                                  {stationSensorOptions.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                          </div>
+
+                          {/* Live Preview on Taskbar simulated swatches */}
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 12,
+                              padding: '8px 14px',
+                              background: 'var(--bg-subtle)',
+                              borderRadius: 8,
+                              border: '1px solid var(--border-subtle)',
+                              marginTop: 14,
+                              flexWrap: 'wrap',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontSize: '11px',
+                                color: 'var(--text-muted)',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.04em',
+                              }}
+                            >
+                              Tray Preview:
+                            </div>
+                            {[
+                              {
+                                id: 'dark',
+                                bg: '#1f2430',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                title:
+                                  'Preview on Dark Taskbar (no black box background)',
+                              },
+                              {
+                                id: 'light',
+                                bg: '#f8fafc',
+                                border: '1px solid rgba(0, 0, 0, 0.15)',
+                                title:
+                                  'Preview on Light Taskbar (no black box background)',
+                              },
+                            ].map((swatch) => (
+                              <div
+                                key={swatch.id}
+                                title={swatch.title}
+                                style={{
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: 5,
+                                  background: swatch.bg,
+                                  border: swatch.border,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  color: slot.preview.color,
+                                  fontWeight: 600,
+                                  fontSize:
+                                    slot.preview.text.length <= 3
+                                      ? 19
+                                      : slot.preview.text.length === 4
+                                      ? 16
+                                      : 13.5,
+                                  textShadow:
+                                    '0.6px 0.9px 1px rgba(0, 0, 0, 0.48)',
+                                  fontFamily:
+                                    '"Franklin Gothic Demi Cond", "Arial Narrow", "Trebuchet MS", "Segoe UI", sans-serif',
+                                  userSelect: 'none',
+                                }}
+                              >
+                                {slot.preview.text}
+                              </div>
+                            ))}
+                            <div
+                              style={{
+                                fontSize: '12.5px',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {slot.preview.label}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Taskbar Value Text Color Picker */}
+                        <div>
+                          <label
+                            style={{
+                              fontSize: '11px',
+                              color: 'var(--text-muted)',
+                              display: 'block',
+                              marginBottom: 6,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            {slot.colorLabel}
+                          </label>
+                          <div className="taskbar-color-controls">
+                            <button
+                              type="button"
+                              className={`pill-btn ${
+                                !slot.colorValue || slot.colorValue === 'auto'
+                                  ? 'active'
+                                  : ''
+                              }`}
+                              onClick={() => slot.onColorChange('auto')}
+                              title="Automatically choose color based on sensor value"
+                            >
+                              Auto (Dynamic)
+                            </button>
+
+                            {TASKBAR_COLOR_PRESETS.map((preset) => {
+                              const isSelected =
+                                slot.colorValue?.toLowerCase() === preset.hex;
+                              return (
+                                <button
+                                  key={preset.hex}
+                                  type="button"
+                                  className={`taskbar-color-swatch ${
+                                    isSelected ? 'active' : ''
+                                  }`}
+                                  style={{ backgroundColor: preset.hex }}
+                                  onClick={() => slot.onColorChange(preset.hex)}
+                                  title={preset.label}
+                                  aria-label={`Use ${preset.label} (${preset.hex})`}
+                                />
+                              );
+                            })}
+
+                            <label
+                              className="taskbar-color-picker-btn"
+                              title="Pick a custom color"
+                            >
+                              <input
+                                type="color"
+                                value={
+                                  slot.colorValue &&
+                                  slot.colorValue !== 'auto' &&
+                                  /^#[0-9a-f]{6}$/i.test(slot.colorValue)
+                                    ? slot.colorValue
+                                    : slot.preview.color
+                                }
+                                onChange={(e) =>
+                                  slot.onColorChange(e.target.value)
+                                }
+                              />
+                              <span>
+                                Custom:{' '}
+                                <code>
+                                  {slot.colorValue && slot.colorValue !== 'auto'
+                                    ? slot.colorValue.toUpperCase()
+                                    : 'Auto'}
+                                </code>
+                              </span>
+                            </label>
+                          </div>
+                        </div>
+                      </>
                     )}
-                  </select>
-                </div>
-
-                {/* Live Preview on Taskbar simulated swatches */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    padding: '8px 14px',
-                    background: 'var(--bg-subtle)',
-                    borderRadius: 8,
-                    border: '1px solid var(--border-subtle)',
-                    marginTop: 14,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      color: 'var(--text-muted)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    Tray Preview:
                   </div>
-                  {/* Dark Taskbar Swatch */}
-                  <div
-                    title="Preview on Dark Taskbar (no black box background)"
-                    style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 5,
-                      background: '#1f2430',
-                      border: '1px solid rgba(255, 255, 255, 0.12)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: previewInfo.color,
-                      fontWeight: 600,
-                      fontSize:
-                        previewInfo.text.length <= 3
-                          ? 19
-                          : previewInfo.text.length === 4
-                          ? 16
-                          : 13.5,
-                      textShadow: '0.6px 0.9px 1px rgba(0, 0, 0, 0.48)',
-                      fontFamily:
-                        '"Franklin Gothic Demi Cond", "Arial Narrow", "Trebuchet MS", "Segoe UI", sans-serif',
-                      userSelect: 'none',
-                    }}
-                  >
-                    {previewInfo.text}
-                  </div>
-                  {/* Light Taskbar Swatch */}
-                  <div
-                    title="Preview on Light Taskbar (no black box background)"
-                    style={{
-                      width: 34,
-                      height: 34,
-                      borderRadius: 5,
-                      background: '#f8fafc',
-                      border: '1px solid rgba(0, 0, 0, 0.15)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: previewInfo.color,
-                      fontWeight: 600,
-                      fontSize:
-                        previewInfo.text.length <= 3
-                          ? 19
-                          : previewInfo.text.length === 4
-                          ? 16
-                          : 13.5,
-                      textShadow: '0.6px 0.9px 1px rgba(0, 0, 0, 0.48)',
-                      fontFamily:
-                        '"Franklin Gothic Demi Cond", "Arial Narrow", "Trebuchet MS", "Segoe UI", sans-serif',
-                      userSelect: 'none',
-                    }}
-                  >
-                    {previewInfo.text}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    {previewInfo.label}
-                  </div>
-                </div>
-              </div>
-
-              {/* Taskbar Value Text Color Picker */}
-              <div>
-                <label style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Value Text Color
-                </label>
-                <div className="taskbar-color-controls">
-                  <button
-                    type="button"
-                    className={`pill-btn ${
-                      !settings.taskbarTextColor || settings.taskbarTextColor === 'auto'
-                        ? 'active'
-                        : ''
-                    }`}
-                    onClick={() => onUpdateSettings({ taskbarTextColor: 'auto' })}
-                    title="Automatically choose color based on sensor value"
-                  >
-                    Auto (Dynamic)
-                  </button>
-
-                  {[
-                    { hex: '#ffffff', label: 'White' },
-                    { hex: '#38bdf8', label: 'Sky Blue' },
-                    { hex: '#34d399', label: 'Emerald' },
-                    { hex: '#fbbf24', label: 'Amber' },
-                    { hex: '#f87171', label: 'Coral' },
-                    { hex: '#a78bfa', label: 'Violet' },
-                    { hex: '#0f172a', label: 'Dark Slate (for Light Taskbar)' },
-                  ].map((preset) => {
-                    const isSelected =
-                      settings.taskbarTextColor?.toLowerCase() === preset.hex;
-                    return (
-                      <button
-                        key={preset.hex}
-                        type="button"
-                        className={`taskbar-color-swatch ${isSelected ? 'active' : ''}`}
-                        style={{ backgroundColor: preset.hex }}
-                        onClick={() => onUpdateSettings({ taskbarTextColor: preset.hex })}
-                        title={preset.label}
-                        aria-label={`Use ${preset.label} (${preset.hex})`}
-                      />
-                    );
-                  })}
-
-                  <label className="taskbar-color-picker-btn" title="Pick a custom color">
-                    <input
-                      type="color"
-                      value={
-                        settings.taskbarTextColor &&
-                        settings.taskbarTextColor !== 'auto' &&
-                        /^#[0-9a-f]{6}$/i.test(settings.taskbarTextColor)
-                          ? settings.taskbarTextColor
-                          : previewInfo.color
-                      }
-                      onChange={(e) =>
-                        onUpdateSettings({ taskbarTextColor: e.target.value })
-                      }
-                    />
-                    <span>
-                      Custom:{' '}
-                      <code>
-                        {settings.taskbarTextColor && settings.taskbarTextColor !== 'auto'
-                          ? settings.taskbarTextColor.toUpperCase()
-                          : 'Auto'}
-                      </code>
-                    </span>
-                  </label>
-                </div>
-              </div>
+                );
+              })}
             </div>
           )}
         </div>

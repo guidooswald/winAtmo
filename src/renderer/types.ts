@@ -345,6 +345,9 @@ export interface UserSettings {
   taskbarDisplayMode: 'sensor' | 'icon'; // Default 'sensor' (show sensor reading instead of icon in taskbar)
   taskbarSensorTarget: string; // Default 'outdoor_temp' (outside temperature)
   taskbarTextColor?: string; // 'auto' (semantic color) or hex color (e.g. '#ffffff')
+  taskbarSecondaryEnabled?: boolean; // Default false (show a second live sensor reading tray icon)
+  taskbarSecondarySensorTarget?: string; // Default 'indoor_temp'
+  taskbarSecondaryTextColor?: string; // 'auto' (semantic color) or hex color
   oauthClientId?: string;
   oauthClientSecret?: string;
   storeApiKeysLocally: boolean; // When true, stores API keys locally in an encrypted file
@@ -429,6 +432,9 @@ export interface DebugTelemetryStats {
   lastRateLimitAt?: number;
   lastRateLimitEndpoint?: string;
   lastRateLimitMessage?: string;
+  hourlyApiRequests: number;
+  hourlyApiLimit: number;
+  hourlyOldestRequestAt?: number;
   startedAt: number;
 }
 
@@ -642,5 +648,32 @@ export interface RadarMetadataPayload {
   attribution: string;
   coverageNote: string;
   fallbackUsed?: boolean;
+  error?: string;
+}
+
+/** Single day entry in a station's multi-day weather forecast. */
+export interface DailyForecastItem {
+  /** ISO calendar date (`YYYY-MM-DD`) in station local timezone. */
+  date: string;
+  /** WMO weather interpretation code (0-99). */
+  weatherCode: number;
+  /** Forecast maximum temperature in degrees Celsius. */
+  tempMaxC: number;
+  /** Forecast minimum temperature in degrees Celsius. */
+  tempMinC: number;
+  /** Maximum precipitation probability percentage (0-100), if available. */
+  precipProbability?: number;
+  /** Total daily precipitation sum in millimeters, if available. */
+  precipSumMm?: number;
+}
+
+/** 3-day daily weather forecast payload cached per station coordinates. */
+export interface StationForecastPayload {
+  provider: 'open-meteo';
+  lat: number;
+  lon: number;
+  fetchedAt: number;
+  days: DailyForecastItem[];
+  attribution: string;
   error?: string;
 }

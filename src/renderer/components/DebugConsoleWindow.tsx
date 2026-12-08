@@ -173,6 +173,8 @@ export const DebugConsoleWindow: React.FC = () => {
     averageTransferRateBps: 0,
     lastTransferRateBps: 0,
     rateLimitHits: 0,
+    hourlyApiRequests: 0,
+    hourlyApiLimit: 100,
     startedAt: Date.now(),
   });
 
@@ -250,7 +252,15 @@ export const DebugConsoleWindow: React.FC = () => {
       setSettings((prev) => (prev ? { ...prev } : prev));
     });
 
+    const quotaRefreshTimer = window.setInterval(() => {
+      window.winatmo
+        .getDebugSnapshot()
+        .then((snap) => setStats(snap.stats))
+        .catch(() => {});
+    }, 30_000);
+
     return () => {
+      window.clearInterval(quotaRefreshTimer);
       unsubSettings();
       unsubProgress();
       unsubDebug();
@@ -417,6 +427,33 @@ export const DebugConsoleWindow: React.FC = () => {
                 <span className="warn"> • {stats.rateLimitHits}× 429</span>
               )}
             </div>
+            {(() => {
+              const limit = Math.max(1, stats.hourlyApiLimit || 100);
+              const count = Math.max(0, stats.hourlyApiRequests || 0);
+              const pct = Math.min(100, Math.round((count / limit) * 100));
+              const tone =
+                pct >= 85 || count >= limit
+                  ? 'tone-danger'
+                  : pct >= 60
+                  ? 'tone-warn'
+                  : 'tone-ok';
+              return (
+                <div className="debug-quota-meter">
+                  <div className="debug-quota-meter-head">
+                    <span>Last 60m Netatmo Quota</span>
+                    <span className={tone}>
+                      {count}/{limit} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="debug-quota-meter-track">
+                    <div
+                      className={`debug-quota-meter-fill ${tone}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="debug-kpi-card">

@@ -7,6 +7,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
+  Check,
+  ChevronDown,
   CloudRain,
   Compass,
   Layers,
@@ -36,6 +38,15 @@ interface RadarMapViewProps {
 }
 
 type BaseMapMode = 'auto' | 'dark' | 'light' | 'osm-dark' | 'osm' | 'topo';
+
+const BASE_MAP_OPTIONS: Array<{ value: BaseMapMode; label: string }> = [
+  { value: 'auto', label: 'Map: Auto (Theme)' },
+  { value: 'dark', label: 'Map: Dark Gray' },
+  { value: 'light', label: 'Map: Light Gray' },
+  { value: 'osm-dark', label: 'Map: OSM Dark' },
+  { value: 'osm', label: 'Map: OpenStreetMap' },
+  { value: 'topo', label: 'Map: OpenTopoMap' },
+];
 
 // DWD DE1200 1x1km composite footprint (Germany & Central European border regions)
 const DWD_BOUNDS = {
@@ -373,6 +384,8 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
     } catch {}
     return 'topo';
   });
+  const [baseMapMenuOpen, setBaseMapMenuOpen] = useState(false);
+  const baseMapMenuRef = useRef<HTMLDivElement | null>(null);
   const [opacity, setOpacity] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem('winatmo_radar_opacity'));
@@ -549,6 +562,29 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
       localStorage.setItem('winatmo_radar_basemap_v2', baseMapMode);
     } catch {}
   }, [baseMapMode]);
+
+  useEffect(() => {
+    if (!baseMapMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        baseMapMenuRef.current &&
+        !baseMapMenuRef.current.contains(event.target as Node)
+      ) {
+        setBaseMapMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setBaseMapMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [baseMapMenuOpen]);
 
   useEffect(() => {
     try {
@@ -1270,20 +1306,57 @@ export const RadarMapView: React.FC<RadarMapViewProps> = ({
         </div>
 
         <div className="radar-toolbar-right">
-          <div className="radar-basemap-group" title="Base map style">
-            <Layers size={13} />
-            <select
-              className="select-input radar-basemap-select"
-              value={baseMapMode}
-              onChange={(e) => setBaseMapMode(e.target.value as BaseMapMode)}
+          <div
+            className="radar-basemap-dropdown"
+            ref={baseMapMenuRef}
+            title="Base map style"
+          >
+            <button
+              type="button"
+              className="radar-basemap-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={baseMapMenuOpen}
+              onClick={() => setBaseMapMenuOpen((open) => !open)}
             >
-              <option value="auto">Map: Auto (Theme)</option>
-              <option value="dark">Map: Dark Gray</option>
-              <option value="light">Map: Light Gray</option>
-              <option value="osm-dark">Map: OSM Dark</option>
-              <option value="osm">Map: OpenStreetMap</option>
-              <option value="topo">Map: OpenTopoMap</option>
-            </select>
+              <Layers size={13} />
+              <span>
+                {BASE_MAP_OPTIONS.find((opt) => opt.value === baseMapMode)
+                  ?.label ?? 'Map: Auto (Theme)'}
+              </span>
+              <ChevronDown
+                size={13}
+                className={`radar-basemap-chevron ${baseMapMenuOpen ? 'open' : ''}`}
+              />
+            </button>
+            {baseMapMenuOpen && (
+              <div
+                className="radar-basemap-menu"
+                role="listbox"
+                aria-label="Base map style"
+              >
+                {BASE_MAP_OPTIONS.map((opt) => {
+                  const isSelected = opt.value === baseMapMode;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`radar-basemap-option ${isSelected ? 'active' : ''}`}
+                      onClick={() => {
+                        setBaseMapMode(opt.value);
+                        setBaseMapMenuOpen(false);
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                      {isSelected && (
+                        <Check size={13} className="radar-basemap-check" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <button
