@@ -28,14 +28,14 @@ function getGitVersionInfo() {
     }
     const buildNum = Number.parseInt(count, 10) || 1;
     return {
-      version: `0.5.${buildNum}`,
+      version: `0.6.${buildNum}`,
       build: buildNum,
       commit: hash,
       date: dateStr,
     };
   } catch {
     return {
-      version: '0.5.0',
+      version: '0.6.0',
       build: 1,
       commit: 'dev',
       date: new Date().toISOString().split('T')[0],

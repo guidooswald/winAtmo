@@ -751,7 +751,7 @@ function createMainWindow(shouldShow = true): void {
     autoHideMenuBar: true,
     frame: false, // Completely remove OS title bar; use custom theme-matched top bar
     title: 'winAtmo',
-    icon: createTrayNativeImage(),
+    icon: getAppWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -1060,7 +1060,7 @@ function createOrUpdateWidgetWindow(autoSizeForSensors = false): void {
     hasShadow: false,
     backgroundColor: '#00000000',
     title: 'winAtmo',
-    icon: createTrayNativeImage(),
+    icon: getAppWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -1186,7 +1186,7 @@ function createOrShowDebugWindow(): void {
     autoHideMenuBar: true,
     frame: false,
     title: 'winAtmo • API & Sync Debug Console',
-    icon: createTrayNativeImage(),
+    icon: getAppWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -1273,7 +1273,7 @@ function createOrShowThemeEditorWindow(initialThemeId?: string): void {
     autoHideMenuBar: true,
     frame: false,
     title: 'winAtmo • Theme Editor',
-    icon: createTrayNativeImage(),
+    icon: getAppWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -1352,49 +1352,113 @@ function broadcastToAllWindows(channel: string, payload: any): void {
   }
 }
 
+let cachedTrayBrandIcon: Electron.NativeImage | null = null;
+
+function resolveAppIconPath(fileName: 'icon.ico' | 'icon.png'): string | null {
+  const candidates = [
+    path.join(app.getAppPath(), 'build', fileName),
+    path.join(__dirname, '..', '..', 'build', fileName),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 /**
- * Generates a crisp 32x32 RGBA bitmap icon for the Windows System Tray.
+ * Resolves the multi-resolution Windows `.ico` path for window taskbar icons,
+ * falling back to {@link createTrayNativeImage} if unavailable.
+ */
+function getAppWindowIcon(): string | Electron.NativeImage {
+  return resolveAppIconPath('icon.ico') || createTrayNativeImage();
+}
+
+/**
+ * Loads the multi-DPI brand logo icon matching the in-app sky-to-emerald CloudSun mark,
+ * with a clean bitmap fallback if asset files are unavailable.
  */
 function createTrayNativeImage(): Electron.NativeImage {
+  if (cachedTrayBrandIcon && !cachedTrayBrandIcon.isEmpty()) {
+    return cachedTrayBrandIcon;
+  }
+
+  const pngPath = resolveAppIconPath('icon.png');
+  if (pngPath) {
+    try {
+      const source = nativeImage.createFromPath(pngPath);
+      if (!source.isEmpty()) {
+        const multiDpi = nativeImage.createEmpty();
+        multiDpi.addRepresentation({
+          scaleFactor: 1,
+          dataURL: source
+            .resize({ width: 16, height: 16, quality: 'best' })
+            .toDataURL(),
+        });
+        multiDpi.addRepresentation({
+          scaleFactor: 1.5,
+          dataURL: source
+            .resize({ width: 24, height: 24, quality: 'best' })
+            .toDataURL(),
+        });
+        multiDpi.addRepresentation({
+          scaleFactor: 2,
+          dataURL: source
+            .resize({ width: 32, height: 32, quality: 'best' })
+            .toDataURL(),
+        });
+        if (!multiDpi.isEmpty()) {
+          cachedTrayBrandIcon = multiDpi;
+          return multiDpi;
+        }
+      }
+    } catch {}
+  }
+
+  const icoPath = resolveAppIconPath('icon.ico');
+  if (icoPath) {
+    try {
+      const icoImg = nativeImage.createFromPath(icoPath);
+      if (!icoImg.isEmpty()) {
+        cachedTrayBrandIcon = icoImg;
+        return icoImg;
+      }
+    } catch {}
+  }
+
   const size = 32;
   const buf = Buffer.alloc(size * size * 4);
+  const pad = 1.5;
+  const half = size / 2 - pad;
+  const radius = 6.5;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
-      const dx = x - 15.5;
-      const dy = y - 15.5;
+      const dx = Math.max(Math.abs(x + 0.5 - size / 2) - (half - radius), 0);
+      const dy = Math.max(Math.abs(y + 0.5 - size / 2) - (half - radius), 0);
       const dist = Math.sqrt(dx * dx + dy * dy);
-
-      if (dist <= 14.5) {
-        // Rounded badge gradient (sky-blue to teal)
-        const t = y / size;
-        const r = Math.round(14 * (1 - t) + 16 * t);
-        const g = Math.round(165 * (1 - t) + 185 * t);
-        const b = Math.round(233 * (1 - t) + 129 * t);
-        // Thermometer / wave glyph inside
-        const isStem = x >= 14 && x <= 17 && y >= 7 && y <= 20;
-        const isBulb = Math.sqrt((x - 15.5) ** 2 + (y - 21.5) ** 2) <= 4.2;
-
-        if (isStem || isBulb) {
-          // BGRA format on Windows
-          buf[idx] = 255; // B
-          buf[idx + 1] = 255; // G
-          buf[idx + 2] = 255; // R
-          buf[idx + 3] = 255; // A
-        } else {
-          buf[idx] = b;
-          buf[idx + 1] = g;
-          buf[idx + 2] = r;
-          buf[idx + 3] = dist > 13.5 ? Math.round((14.5 - dist) * 255) : 255;
-        }
+      if (dist <= radius) {
+        const t = Math.min(1, Math.max(0, (x + y) / (2 * size)));
+        const r = Math.round(56 * (1 - t) + 16 * t);
+        const g = Math.round(189 * (1 - t) + 185 * t);
+        const b = Math.round(248 * (1 - t) + 129 * t);
+        buf[idx] = b;
+        buf[idx + 1] = g;
+        buf[idx + 2] = r;
+        buf[idx + 3] = dist > radius - 1 ? Math.round((radius - dist) * 255) : 255;
       } else {
         buf[idx + 3] = 0;
       }
     }
   }
 
-  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+  const fallback = nativeImage.createFromBitmap(buf, { width: size, height: size });
+  cachedTrayBrandIcon = fallback;
+  return fallback;
 }
 
 function updateTrayTooltipAndMenu(): void {

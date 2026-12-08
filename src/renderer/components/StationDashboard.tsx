@@ -201,7 +201,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
     commit: string;
     date: string;
   }>({
-    version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.5.0',
+    version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.6.0',
     build: typeof __APP_BUILD__ !== 'undefined' ? __APP_BUILD__ : 1,
     commit: typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'main',
     date: typeof __APP_DATE__ !== 'undefined' ? __APP_DATE__ : '2026-10-24',
@@ -915,9 +915,23 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                                 >
                                   {renderMetricIcon(metric)}
                                 </span>
-                                <div>
-                                  <div className="metric-row-label">
-                                    {METRIC_METADATA[metric]?.label || metric}
+                                <div className="metric-row-text">
+                                  <div
+                                    className="metric-row-label"
+                                    title={METRIC_METADATA[metric]?.label || metric}
+                                  >
+                                    <span className="metric-label-full">
+                                      {METRIC_METADATA[metric]?.label || metric}
+                                    </span>
+                                    <span className="metric-label-compact">
+                                      {METRIC_METADATA[metric]?.compactLabel ||
+                                        METRIC_METADATA[metric]?.label ||
+                                        metric}
+                                    </span>
+                                    <span className="metric-label-short">
+                                      {METRIC_METADATA[metric]?.shortLabel ||
+                                        metric}
+                                    </span>
                                   </div>
                                   {metric === 'temperature' && d && (
                                     <div className="metric-row-sub">

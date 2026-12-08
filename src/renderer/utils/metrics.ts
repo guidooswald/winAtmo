@@ -14,6 +14,7 @@ import {
 export interface MetricMeta {
   key: MetricType;
   label: string;
+  compactLabel: string;
   shortLabel: string;
   defaultColor: string;
   decimals: number;
@@ -25,6 +26,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   temperature: {
     key: 'temperature',
     label: 'Temperature',
+    compactLabel: 'Temperature',
     shortLabel: 'Temp',
     defaultColor: '#38bdf8',
     decimals: 1,
@@ -32,6 +34,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   humidity: {
     key: 'humidity',
     label: 'Humidity',
+    compactLabel: 'Humidity',
     shortLabel: 'Hum',
     defaultColor: '#818cf8',
     decimals: 0,
@@ -39,6 +42,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   co2: {
     key: 'co2',
     label: 'CO₂ Concentration',
+    compactLabel: 'CO₂',
     shortLabel: 'CO₂',
     defaultColor: '#10b981',
     decimals: 0,
@@ -46,6 +50,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   pressure: {
     key: 'pressure',
     label: 'Barometric Pressure',
+    compactLabel: 'Pressure',
     shortLabel: 'Press',
     defaultColor: '#f59e0b',
     decimals: 1,
@@ -53,6 +58,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   noise: {
     key: 'noise',
     label: 'Acoustic Noise',
+    compactLabel: 'Noise',
     shortLabel: 'Noise',
     defaultColor: '#ec4899',
     decimals: 0,
@@ -60,6 +66,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   rain: {
     key: 'rain',
     label: 'Rainfall',
+    compactLabel: 'Rain',
     shortLabel: 'Rain',
     defaultColor: '#60a5fa',
     decimals: 1,
@@ -68,6 +75,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   sum_rain: {
     key: 'sum_rain',
     label: 'Cumulative Rain',
+    compactLabel: 'Rain 24h',
     shortLabel: 'Rain 24h',
     defaultColor: '#3b82f6',
     decimals: 1,
@@ -76,6 +84,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   windstrength: {
     key: 'windstrength',
     label: 'Wind Speed',
+    compactLabel: 'Wind',
     shortLabel: 'Wind',
     defaultColor: '#2dd4bf',
     decimals: 0,
@@ -83,6 +92,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   guststrength: {
     key: 'guststrength',
     label: 'Wind Gusts',
+    compactLabel: 'Gusts',
     shortLabel: 'Gust',
     defaultColor: '#f97316',
     decimals: 0,
@@ -90,6 +100,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   windangle: {
     key: 'windangle',
     label: 'Wind Direction',
+    compactLabel: 'Wind Dir',
     shortLabel: 'Dir',
     defaultColor: '#a78bfa',
     decimals: 0,
@@ -97,6 +108,7 @@ export const METRIC_METADATA: Record<MetricType, MetricMeta> = {
   gustangle: {
     key: 'gustangle',
     label: 'Gust Direction',
+    compactLabel: 'Gust Dir',
     shortLabel: 'Gust Dir',
     defaultColor: '#c084fc',
     decimals: 0,

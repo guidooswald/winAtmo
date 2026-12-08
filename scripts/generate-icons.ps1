@@ -46,129 +46,79 @@ function Render-WinAtmoIcon {
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $scale = [float]($size / 512.0)
-
-    # 1. Background Squircle
-    $pad = [float](24.0 * $scale)
-    $rect = [System.Drawing.RectangleF]::new($pad, $pad, [float]($size - ($pad * 2)), [float]($size - ($pad * 2)))
-    $radius = [float](100.0 * $scale)
+    # Match in-app .brand-logo-icon: rounded square with 135deg sky (#38bdf8) -> emerald (#10b981) gradient
+    $pad = [float]($size * 0.04)
+    $boxSize = [float]($size - ($pad * 2.0))
+    $rect = [System.Drawing.RectangleF]::new($pad, $pad, $boxSize, $boxSize)
+    $radius = [float]($size * 0.21)
     $bgPath = Create-RoundedRectanglePath -rect $rect -radius $radius
 
-    # Subtle drop shadow behind tile
-    $shadowRect = [System.Drawing.RectangleF]::new($pad, [float]($pad + (6.0 * $scale)), [float]($size - ($pad * 2)), [float]($size - ($pad * 2)))
-    $shadowPath = Create-RoundedRectanglePath -rect $shadowRect -radius $radius
-    $shadowBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(60, 0, 0, 0))
-    $g.FillPath($shadowBrush, $shadowPath)
-    $shadowBrush.Dispose()
-    $shadowPath.Dispose()
-
-    # Gradient: Navy (#0f172a) -> Deep Sky Blue (#0284c7) -> Cyan (#06b6d4)
     $pt1 = [System.Drawing.PointF]::new($pad, $pad)
-    $pt2 = [System.Drawing.PointF]::new([float]($size - $pad), [float]($size - $pad))
+    $pt2 = [System.Drawing.PointF]::new([float]($pad + $boxSize), [float]($pad + $boxSize))
     $gradBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
         $pt1,
         $pt2,
-        [System.Drawing.Color]::FromArgb(255, 15, 23, 42),
-        [System.Drawing.Color]::FromArgb(255, 6, 182, 212)
+        [System.Drawing.Color]::FromArgb(255, 56, 189, 248),
+        [System.Drawing.Color]::FromArgb(255, 16, 185, 129)
     )
-    $cb = [System.Drawing.Drawing2D.ColorBlend]::new()
-    $cb.Colors = @(
-        [System.Drawing.Color]::FromArgb(255, 15, 23, 42),
-        [System.Drawing.Color]::FromArgb(255, 2, 132, 199),
-        [System.Drawing.Color]::FromArgb(255, 6, 182, 212)
-    )
-    $cb.Positions = @(0.0, 0.45, 1.0)
-    $gradBrush.InterpolationColors = $cb
     $g.FillPath($gradBrush, $bgPath)
-
-    # Subtle inner border
-    $borderPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(70, 255, 255, 255), [float][Math]::Max(1.0, 3.0 * $scale))
-    $g.DrawPath($borderPen, $bgPath)
-    $borderPen.Dispose()
     $gradBrush.Dispose()
     $bgPath.Dispose()
 
-    # 2. Golden Sun
-    $sunCenter = [System.Drawing.PointF]::new([float](340.0 * $scale), [float](180.0 * $scale))
-    $sunRadius = [float](66.0 * $scale)
-    $sunRect = [System.Drawing.RectangleF]::new([float]($sunCenter.X - $sunRadius), [float]($sunCenter.Y - $sunRadius), [float]($sunRadius * 2), [float]($sunRadius * 2))
-    $sunBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-        $sunRect,
-        [System.Drawing.Color]::FromArgb(255, 254, 240, 138),
-        [System.Drawing.Color]::FromArgb(255, 245, 158, 11),
-        45.0
+    # Exact Lucide CloudSun 24x24 geometry centered inside the rounded square
+    $iconBox = [float]($size * 0.64)
+    $u = [float]($iconBox / 24.0)
+    $ox = [float](($size - $iconBox) / 2.0)
+    $oy = [float](($size - $iconBox) / 2.0)
+
+    $penWidth = [float][Math]::Max(1.35, 2.1 * $u)
+    $pen = [System.Drawing.Pen]::new([System.Drawing.Color]::White, $penWidth)
+    $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+
+    # Sun rays
+    $g.DrawLine($pen, [float]($ox + 12.0 * $u), [float]($oy + 2.0 * $u), [float]($ox + 12.0 * $u), [float]($oy + 4.0 * $u))
+    $g.DrawLine($pen, [float]($ox + 4.93 * $u), [float]($oy + 4.93 * $u), [float]($ox + 6.34 * $u), [float]($oy + 6.34 * $u))
+    $g.DrawLine($pen, [float]($ox + 20.0 * $u), [float]($oy + 12.0 * $u), [float]($ox + 22.0 * $u), [float]($oy + 12.0 * $u))
+    $g.DrawLine($pen, [float]($ox + 19.07 * $u), [float]($oy + 4.93 * $u), [float]($ox + 17.66 * $u), [float]($oy + 6.34 * $u))
+
+    # Sun arc: M15.947 12.65a4 4 0 0 0-5.925-4.128
+    $sunRect = [System.Drawing.RectangleF]::new(
+        [float]($ox + 8.0 * $u),
+        [float]($oy + 8.0 * $u),
+        [float](8.0 * $u),
+        [float](8.0 * $u)
     )
-    $g.FillEllipse($sunBrush, $sunRect)
-    $sunBrush.Dispose()
+    $g.DrawArc($pen, $sunRect, [float]240.38, [float]128.97)
 
-    # Sun Rays
-    $rayPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(190, 251, 191, 36), [float][Math]::Max(1.5, 6.0 * $scale))
-    $rayPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $rayPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $g.DrawLine($rayPen, [float](340.0 * $scale), [float](88.0 * $scale), [float](340.0 * $scale), [float](70.0 * $scale))
-    $g.DrawLine($rayPen, [float](405.0 * $scale), [float](115.0 * $scale), [float](418.0 * $scale), [float](102.0 * $scale))
-    $g.DrawLine($rayPen, [float](432.0 * $scale), [float](180.0 * $scale), [float](450.0 * $scale), [float](180.0 * $scale))
-    $g.DrawLine($rayPen, [float](405.0 * $scale), [float](245.0 * $scale), [float](418.0 * $scale), [float](258.0 * $scale))
-    $rayPen.Dispose()
-
-    # 3. Soft Weather Cloud
+    # Cloud outline: M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z
     $cloudPath = [System.Drawing.Drawing2D.GraphicsPath]::new()
-    # Circle left
-    $cloudPath.AddEllipse([System.Drawing.RectangleF]::new([float](135.0 * $scale), [float](240.0 * $scale), [float](95.0 * $scale), [float](90.0 * $scale)))
-    # Circle top center
-    $cloudPath.AddEllipse([System.Drawing.RectangleF]::new([float](190.0 * $scale), [float](175.0 * $scale), [float](125.0 * $scale), [float](120.0 * $scale)))
-    # Circle top right
-    $cloudPath.AddEllipse([System.Drawing.RectangleF]::new([float](275.0 * $scale), [float](205.0 * $scale), [float](95.0 * $scale), [float](90.0 * $scale)))
-    # Cloud base pill
-    $cloudPath.AddRectangle([System.Drawing.RectangleF]::new([float](175.0 * $scale), [float](255.0 * $scale), [float](160.0 * $scale), [float](75.0 * $scale)))
-
-    # Cloud shadow
-    $cShadowBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(40, 0, 0, 0))
-    $g.TranslateTransform(0, [float](5.0 * $scale))
-    $g.FillPath($cShadowBrush, $cloudPath)
-    $g.TranslateTransform(0, [float](-5.0 * $scale))
-    $cShadowBrush.Dispose()
-
-    $cloudGrad = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-        [System.Drawing.PointF]::new(0, [float](180.0 * $scale)),
-        [System.Drawing.PointF]::new(0, [float](330.0 * $scale)),
-        [System.Drawing.Color]::FromArgb(255, 255, 255, 255),
-        [System.Drawing.Color]::FromArgb(255, 226, 232, 240)
+    $leftArcRect = [System.Drawing.RectangleF]::new(
+        [float]($ox + 2.0 * $u),
+        [float]($oy + 12.0 * $u),
+        [float](10.0 * $u),
+        [float](10.0 * $u)
     )
-    $g.FillPath($cloudGrad, $cloudPath)
-    $cloudGrad.Dispose()
+    $cloudPath.AddArc($leftArcRect, [float]90.0, [float]258.47)
+    $cloudPath.AddLine(
+        [float]($ox + 11.9 * $u),
+        [float]($oy + 16.0 * $u),
+        [float]($ox + 13.0 * $u),
+        [float]($oy + 16.0 * $u)
+    )
+    $rightArcRect = [System.Drawing.RectangleF]::new(
+        [float]($ox + 10.0 * $u),
+        [float]($oy + 16.0 * $u),
+        [float](6.0 * $u),
+        [float](6.0 * $u)
+    )
+    $cloudPath.AddArc($rightArcRect, [float]270.0, [float]180.0)
+    $cloudPath.CloseFigure()
+    $g.DrawPath($pen, $cloudPath)
+
     $cloudPath.Dispose()
-
-    # 4. Stylized Atmospheric Curve / Chart Line
-    $curvePen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(255, 56, 189, 248), [float][Math]::Max(2.0, 14.0 * $scale))
-    $curvePen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $curvePen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    
-    $pts = @(
-        [System.Drawing.PointF]::new([float](80.0 * $scale), [float](395.0 * $scale)),
-        [System.Drawing.PointF]::new([float](150.0 * $scale), [float](415.0 * $scale)),
-        [System.Drawing.PointF]::new([float](225.0 * $scale), [float](375.0 * $scale)),
-        [System.Drawing.PointF]::new([float](300.0 * $scale), [float](395.0 * $scale)),
-        [System.Drawing.PointF]::new([float](380.0 * $scale), [float](360.0 * $scale)),
-        [System.Drawing.PointF]::new([float](440.0 * $scale), [float](350.0 * $scale))
-    )
-    $g.DrawCurve($curvePen, $pts, 0.45)
-    $curvePen.Dispose()
-
-    # 5. Sensor Ping Beacon
-    $beaconCenter = [System.Drawing.PointF]::new([float](380.0 * $scale), [float](360.0 * $scale))
-    # Outer ring
-    $ringRadius = [float](15.0 * $scale)
-    $ringPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(180, 255, 255, 255), [float][Math]::Max(1.0, 3.0 * $scale))
-    $g.DrawEllipse($ringPen, [float]($beaconCenter.X - $ringRadius), [float]($beaconCenter.Y - $ringRadius), [float]($ringRadius * 2), [float]($ringRadius * 2))
-    $ringPen.Dispose()
-
-    # Inner Dot
-    $dotRadius = [float](7.5 * $scale)
-    $dotBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
-    $g.FillEllipse($dotBrush, [float]($beaconCenter.X - $dotRadius), [float]($beaconCenter.Y - $dotRadius), [float]($dotRadius * 2), [float]($dotRadius * 2))
-    $dotBrush.Dispose()
-
+    $pen.Dispose()
     $g.Dispose()
     return $bmp
 }
@@ -296,10 +246,12 @@ $wide.Save((Join-Path $appxDir "Wide310x150Logo.png"), [System.Drawing.Imaging.I
 
 Write-Host "Rendering Multi-Resolution icon.ico..."
 $icon256 = Render-WinAtmoIcon -size 256
+$icon64 = Render-WinAtmoIcon -size 64
 $icon48 = Render-WinAtmoIcon -size 48
 $icon32 = Render-WinAtmoIcon -size 32
+$icon24 = Render-WinAtmoIcon -size 24
 $icon16 = Render-WinAtmoIcon -size 16
-Write-IcoFile -outputPath (Join-Path $buildDir "icon.ico") -bitmaps @($icon256, $icon48, $icon32, $icon16)
+Write-IcoFile -outputPath (Join-Path $buildDir "icon.ico") -bitmaps @($icon256, $icon64, $icon48, $icon32, $icon24, $icon16)
 
 $icon512.Dispose()
 $tile300.Dispose()
@@ -310,8 +262,10 @@ $square44.Dispose()
 $square150.Dispose()
 $wide.Dispose()
 $icon256.Dispose()
+$icon64.Dispose()
 $icon48.Dispose()
 $icon32.Dispose()
+$icon24.Dispose()
 $icon16.Dispose()
 
 Write-Host "All Microsoft Store & Windows icon assets generated successfully!" -ForegroundColor Green

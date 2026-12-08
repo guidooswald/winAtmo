@@ -1648,6 +1648,8 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  container-type: inline-size;
+  container-name: module-card;
   border-radius: var(--radius-md);
   background: var(--bg-card);
   border: var(--border-width) solid var(--border-subtle);
@@ -1752,6 +1754,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: var(--space-metric-padding);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
@@ -1762,6 +1765,8 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .metric-icon-box {
@@ -1774,21 +1779,58 @@ body {
   flex-shrink: 0;
 }
 
+.metric-row-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .metric-row-label {
   font-size: var(--font-size-base);
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metric-label-compact,
+.metric-label-short {
+  display: none;
+}
+
+@container module-card (max-width: 410px) {
+  .metric-label-full {
+    display: none;
+  }
+
+  .metric-label-compact {
+    display: inline;
+  }
+}
+
+@container module-card (max-width: 290px) {
+  .metric-label-compact {
+    display: none;
+  }
+
+  .metric-label-short {
+    display: inline;
+  }
 }
 
 .metric-row-sub {
   font-size: 11px;
   color: var(--text-secondary);
   margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .metric-row-right {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .metric-val-col {
@@ -1800,6 +1842,7 @@ body {
   font-size: var(--font-size-metric);
   font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .trend-badge {

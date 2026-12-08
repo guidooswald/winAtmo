@@ -106,7 +106,7 @@ export async function getStationForecast(
       const response = await fetch(url, {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'winAtmo/1.0',
+          'User-Agent': 'winAtmo/0.6.0',
         },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
