@@ -11,7 +11,7 @@ const rootDir = path.resolve(__dirname, '..');
 function stopExistingInstances() {
   if (process.platform === 'win32') {
     try {
-      execSync('taskkill /F /IM winAtmo.exe /T', { stdio: 'ignore' });
+      execSync('taskkill /F /IM winAtmo.exe /T', { stdio: 'ignore', windowsHide: true });
     } catch {
       // No running winAtmo.exe instance
     }
@@ -111,6 +111,7 @@ exit $exitCode
   return spawn('powershell.exe', ['-NoProfile', '-Command', psScript], {
     cwd: rootDir,
     stdio: 'inherit',
+    windowsHide: true,
     env: {
       ...mergedEnv,
       WINATMO_EXE: electronBin,
