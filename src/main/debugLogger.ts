@@ -17,6 +17,24 @@ const MAX_API_REQUESTS = 250;
 const MAX_RAW_BODY_CHARS = 60000;
 const NETATMO_HOURLY_RATE_LIMIT = 100;
 const HOURLY_WINDOW_MS = 60 * 60 * 1000;
+const API_CALL_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const API_CALL_PRUNE_INTERVAL = 100;
+
+/** Persistence adapter for saving and restoring minimal Netatmo API call metadata across app restarts. */
+export interface ApiCallPersistence {
+  recordApiCall: (record: {
+    ts: number;
+    baseHost: string;
+    endpoint: string;
+    method: string;
+    status: number | null;
+    ok: boolean;
+    durationMs: number;
+    source: DebugSourceDomain;
+  }) => void;
+  getRecentNetatmoApiCallTimestamps: (sinceMs: number) => number[];
+  pruneOldApiCalls: (olderThanMs: number) => number;
+}
 
 /** Returns true when a logged request targets Netatmo's rate-limited cloud REST API hosts. */
 function isNetatmoApiHost(baseHost: string): boolean {
@@ -135,6 +153,8 @@ export class DebugLogger {
   private listeners: Array<(event: DebugStreamEvent) => void> = [];
   private consoleAttached = false;
   private isWritingConsole = false;
+  private persistence: ApiCallPersistence | null = null;
+  private persistedWritesSincePrune = 0;
 
   private stats: DebugTelemetryStats = {
     totalRequests: 0,
@@ -148,13 +168,17 @@ export class DebugLogger {
     rateLimitHits: 0,
     hourlyApiRequests: 0,
     hourlyApiLimit: NETATMO_HOURLY_RATE_LIMIT,
+    hourlyApiRemaining: NETATMO_HOURLY_RATE_LIMIT,
     startedAt: Date.now(),
   };
 
   /** Prunes timestamps outside the rolling 60-minute window and returns current Netatmo quota usage. */
   private getHourlyQuotaStats(now = Date.now()): Pick<
     DebugTelemetryStats,
-    'hourlyApiRequests' | 'hourlyApiLimit' | 'hourlyOldestRequestAt'
+    | 'hourlyApiRequests'
+    | 'hourlyApiLimit'
+    | 'hourlyApiRemaining'
+    | 'hourlyOldestRequestAt'
   > {
     const cutoff = now - HOURLY_WINDOW_MS;
     while (
@@ -163,11 +187,56 @@ export class DebugLogger {
     ) {
       this.netatmoRequestTimestamps.shift();
     }
+    const hourlyApiRequests = this.netatmoRequestTimestamps.length;
     return {
-      hourlyApiRequests: this.netatmoRequestTimestamps.length,
+      hourlyApiRequests,
       hourlyApiLimit: NETATMO_HOURLY_RATE_LIMIT,
+      hourlyApiRemaining: Math.max(
+        0,
+        NETATMO_HOURLY_RATE_LIMIT - hourlyApiRequests
+      ),
       hourlyOldestRequestAt: this.netatmoRequestTimestamps[0],
     };
+  }
+
+  /**
+   * Attaches durable SQLite persistence for Netatmo API call metadata, prunes expired entries,
+   * and hydrates the rolling 60-minute quota window on app startup.
+   */
+  public attachApiCallPersistence(persistence: ApiCallPersistence): void {
+    this.persistence = persistence;
+    const now = Date.now();
+    try {
+      persistence.pruneOldApiCalls(now - API_CALL_LOG_RETENTION_MS);
+      const restored = persistence.getRecentNetatmoApiCallTimestamps(
+        now - HOURLY_WINDOW_MS
+      );
+      this.netatmoRequestTimestamps = [
+        ...restored,
+        ...this.netatmoRequestTimestamps,
+      ]
+        .filter((ts) => Number.isFinite(ts) && ts >= now - HOURLY_WINDOW_MS)
+        .sort((a, b) => a - b);
+
+      const quota = this.getHourlyQuotaStats(now);
+      this.stats = {
+        ...this.stats,
+        ...quota,
+      };
+      if (quota.hourlyApiRequests > 0) {
+        this.log(
+          'info',
+          'Quota',
+          `Restored ${quota.hourlyApiRequests}/${quota.hourlyApiLimit} Netatmo API calls from last 60m (${quota.hourlyApiRemaining} remaining)`
+        );
+      }
+    } catch (err) {
+      this.log(
+        'warn',
+        'Quota',
+        `Failed to hydrate Netatmo API quota history: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   /** Subscribes to live log, API telemetry, and clear events. @returns Unsubscribe callback. */
@@ -314,6 +383,29 @@ export class DebugLogger {
     }
     if (isNetatmoApiHost(input.baseHost)) {
       this.netatmoRequestTimestamps.push(entry.timestamp);
+      if (this.persistence) {
+        try {
+          this.persistence.recordApiCall({
+            ts: entry.timestamp,
+            baseHost: input.baseHost.trim().toLowerCase(),
+            endpoint: redactSensitiveText(entry.endpoint),
+            method: entry.method,
+            status: entry.status,
+            ok: entry.ok,
+            durationMs: entry.durationMs,
+            source: entry.source || 'weather',
+          });
+          this.persistedWritesSincePrune += 1;
+          if (this.persistedWritesSincePrune >= API_CALL_PRUNE_INTERVAL) {
+            this.persistedWritesSincePrune = 0;
+            this.persistence.pruneOldApiCalls(
+              entry.timestamp - API_CALL_LOG_RETENTION_MS
+            );
+          }
+        } catch {
+          // Ignore persistence errors so telemetry logging stays non-blocking
+        }
+      }
     }
 
     this.stats.totalRequests += 1;

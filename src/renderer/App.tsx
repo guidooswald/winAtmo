@@ -159,9 +159,15 @@ const MainStudioApp: React.FC = () => {
       | 'lastRateLimitMessage'
       | 'hourlyApiRequests'
       | 'hourlyApiLimit'
+      | 'hourlyApiRemaining'
       | 'hourlyOldestRequestAt'
     >
-  >({ rateLimitHits: 0, hourlyApiRequests: 0, hourlyApiLimit: 100 });
+  >({
+    rateLimitHits: 0,
+    hourlyApiRequests: 0,
+    hourlyApiLimit: 100,
+    hourlyApiRemaining: 100,
+  });
   const [authBannerError, setAuthBannerError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState<boolean>(false);
   const [showInlineAuth, setShowInlineAuth] = useState<boolean>(false);
@@ -438,6 +444,7 @@ interface MainStudioShellProps {
     | 'lastRateLimitMessage'
     | 'hourlyApiRequests'
     | 'hourlyApiLimit'
+    | 'hourlyApiRemaining'
     | 'hourlyOldestRequestAt'
   >;
   authBannerError: string | null;
@@ -644,7 +651,10 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
   const hourlyLimit = Math.max(1, rateLimitStats.hourlyApiLimit || 100);
   const hourlyCount = Math.max(0, rateLimitStats.hourlyApiRequests || 0);
   const hourlyPct = Math.min(100, Math.round((hourlyCount / hourlyLimit) * 100));
-  const hourlyRemaining = Math.max(0, hourlyLimit - hourlyCount);
+  const hourlyRemaining =
+    typeof rateLimitStats.hourlyApiRemaining === 'number'
+      ? Math.max(0, rateLimitStats.hourlyApiRemaining)
+      : Math.max(0, hourlyLimit - hourlyCount);
   const hourlyTone =
     hourlyPct >= 85 || hourlyCount >= hourlyLimit
       ? 'tone-danger'

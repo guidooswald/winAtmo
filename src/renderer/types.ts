@@ -434,6 +434,7 @@ export interface DebugTelemetryStats {
   lastRateLimitMessage?: string;
   hourlyApiRequests: number;
   hourlyApiLimit: number;
+  hourlyApiRemaining: number;
   hourlyOldestRequestAt?: number;
   startedAt: number;
 }

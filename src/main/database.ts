@@ -32,6 +32,20 @@ export interface BatchMeasurementRow {
   value: number;
 }
 
+/** Minimal metadata persisted per Netatmo API request for rolling hourly quota tracking across restarts. */
+export interface ApiCallMetadataRecord {
+  ts: number;
+  baseHost: string;
+  endpoint: string;
+  method: string;
+  status: number | null;
+  ok: boolean;
+  durationMs: number;
+  source: string;
+}
+
+const API_CALL_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Manages `winatmo-history.sqlite` schema initialization and all weather, security, and customization queries.
  */
@@ -163,6 +177,21 @@ export class TimeSeriesDatabase {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       ) WITHOUT ROWID;
+
+      CREATE TABLE IF NOT EXISTS api_call_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts INTEGER NOT NULL,
+        base_host TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        method TEXT NOT NULL,
+        status INTEGER,
+        ok INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        source TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_api_call_log_ts ON api_call_log (ts);
+      CREATE INDEX IF NOT EXISTS idx_api_call_log_host_ts ON api_call_log (base_host, ts);
 
       UPDATE security_cameras
       SET vpn_url = NULL, local_url = NULL
@@ -1118,11 +1147,64 @@ export class TimeSeriesDatabase {
 
   /** Truncates the WAL, runs `PRAGMA optimize`, and vacuums SQLite storage. */
   public optimizeDatabase(): StorageStats {
+    this.pruneApiCallLog(Date.now() - API_CALL_LOG_RETENTION_MS);
     this.db.exec(`
       PRAGMA wal_checkpoint(TRUNCATE);
       PRAGMA optimize;
       VACUUM;
     `);
     return this.getStorageStats();
+  }
+
+  /** Persists minimal API call metadata into `api_call_log` for rolling quota recovery on restart. */
+  public recordApiCall(record: ApiCallMetadataRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO api_call_log (ts, base_host, endpoint, method, status, ok, duration_ms, source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    stmt.run(
+      Math.floor(record.ts),
+      (record.baseHost || '').trim().toLowerCase(),
+      (record.endpoint || '').slice(0, 128),
+      (record.method || 'GET').toUpperCase().slice(0, 16),
+      typeof record.status === 'number' && Number.isFinite(record.status)
+        ? Math.floor(record.status)
+        : null,
+      record.ok ? 1 : 0,
+      Math.max(0, Math.round(record.durationMs)),
+      (record.source || 'weather').slice(0, 32)
+    );
+  }
+
+  /** Returns sorted ascending epoch-ms timestamps for Netatmo API calls recorded at or after `sinceMs`. */
+  public getRecentNetatmoApiCallTimestamps(sinceMs: number): number[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT ts
+        FROM api_call_log
+        WHERE ts >= ?
+          AND base_host IN ('api.netatmo.com', 'app.netatmo.net')
+        ORDER BY ts ASC
+      `
+      )
+      .all(Math.floor(sinceMs)) as Array<{ ts: number }>;
+
+    const result: number[] = [];
+    for (const row of rows) {
+      const ts = Number(row.ts);
+      if (Number.isFinite(ts)) {
+        result.push(ts);
+      }
+    }
+    return result;
+  }
+
+  /** Deletes `api_call_log` entries older than `olderThanMs` and returns the number of removed rows. */
+  public pruneApiCallLog(olderThanMs: number): number {
+    const res = this.db
+      .prepare('DELETE FROM api_call_log WHERE ts < ?')
+      .run(Math.floor(olderThanMs));
+    return Number(res.changes || 0);
   }
 }

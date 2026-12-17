@@ -175,6 +175,7 @@ export const DebugConsoleWindow: React.FC = () => {
     rateLimitHits: 0,
     hourlyApiRequests: 0,
     hourlyApiLimit: 100,
+    hourlyApiRemaining: 100,
     startedAt: Date.now(),
   });
 
@@ -430,6 +431,10 @@ export const DebugConsoleWindow: React.FC = () => {
             {(() => {
               const limit = Math.max(1, stats.hourlyApiLimit || 100);
               const count = Math.max(0, stats.hourlyApiRequests || 0);
+              const remaining =
+                typeof stats.hourlyApiRemaining === 'number'
+                  ? Math.max(0, stats.hourlyApiRemaining)
+                  : Math.max(0, limit - count);
               const pct = Math.min(100, Math.round((count / limit) * 100));
               const tone =
                 pct >= 85 || count >= limit
@@ -442,7 +447,7 @@ export const DebugConsoleWindow: React.FC = () => {
                   <div className="debug-quota-meter-head">
                     <span>Last 60m Netatmo Quota</span>
                     <span className={tone}>
-                      {count}/{limit} ({pct}%)
+                      {count}/{limit} • {remaining} left ({pct}%)
                     </span>
                   </div>
                   <div className="debug-quota-meter-track">

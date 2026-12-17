@@ -3020,6 +3020,12 @@ app.whenReady().then(async () => {
   store = new AppStore();
   await store.init();
   db = new TimeSeriesDatabase();
+  debugLogger.attachApiCallPersistence({
+    recordApiCall: (record) => db.recordApiCall(record),
+    getRecentNetatmoApiCallTimestamps: (sinceMs) =>
+      db.getRecentNetatmoApiCallTimestamps(sinceMs),
+    pruneOldApiCalls: (olderThanMs) => db.pruneApiCallLog(olderThanMs),
+  });
   client = new NetatmoClient(store, db);
   webAuth = new WebAuthManager(store, client);
 
