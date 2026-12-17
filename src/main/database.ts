@@ -44,6 +44,13 @@ export interface ApiCallMetadataRecord {
   source: string;
 }
 
+/** Summary of most recent weather and security synchronization timestamps stored in SQLite. */
+export interface DbSyncState {
+  lastWeatherSyncMs: number | null;
+  syncLogCount: number;
+  lastSecuritySyncMs: number | null;
+}
+
 const API_CALL_LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -1206,5 +1213,67 @@ export class TimeSeriesDatabase {
       .prepare('DELETE FROM api_call_log WHERE ts < ?')
       .run(Math.floor(olderThanMs));
     return Number(res.changes || 0);
+  }
+
+  /** Returns the most recent persisted weather/security sync timestamps and `sync_log` coverage count. */
+  public getLastSyncState(): DbSyncState {
+    const syncRow = this.db
+      .prepare(
+        'SELECT COUNT(*) as cnt, MAX(updated_at) as max_updated_at FROM sync_log'
+      )
+      .get() as
+      | { cnt: number; max_updated_at: number | null }
+      | undefined;
+    const syncLogCount = Number(syncRow?.cnt || 0);
+    const syncLogMs = syncRow?.max_updated_at
+      ? Number(syncRow.max_updated_at) * 1000
+      : 0;
+
+    const weatherApiRow = this.db
+      .prepare(
+        `
+        SELECT MAX(ts) as max_ts
+        FROM api_call_log
+        WHERE ok = 1
+          AND base_host IN ('api.netatmo.com', 'app.netatmo.net')
+          AND endpoint IN ('getstationsdata', 'getmeasure')
+      `
+      )
+      .get() as { max_ts: number | null } | undefined;
+    const weatherApiMs = Number(weatherApiRow?.max_ts || 0);
+    const bestWeatherMs = Math.max(
+      Number.isFinite(syncLogMs) ? syncLogMs : 0,
+      Number.isFinite(weatherApiMs) ? weatherApiMs : 0
+    );
+
+    const secApiRow = this.db
+      .prepare(
+        `
+        SELECT MAX(ts) as max_ts
+        FROM api_call_log
+        WHERE ok = 1
+          AND base_host IN ('api.netatmo.com', 'app.netatmo.net')
+          AND endpoint IN ('homesdata', 'homestatus', 'getevents')
+      `
+      )
+      .get() as { max_ts: number | null } | undefined;
+    const secApiMs = Number(secApiRow?.max_ts || 0);
+
+    const secHomesRow = this.db
+      .prepare('SELECT MAX(updated_at) as max_updated_at FROM security_homes')
+      .get() as { max_updated_at: number | null } | undefined;
+    const secHomesMs = secHomesRow?.max_updated_at
+      ? Number(secHomesRow.max_updated_at) * 1000
+      : 0;
+    const bestSecurityMs = Math.max(
+      Number.isFinite(secApiMs) ? secApiMs : 0,
+      Number.isFinite(secHomesMs) ? secHomesMs : 0
+    );
+
+    return {
+      lastWeatherSyncMs: bestWeatherMs > 0 ? bestWeatherMs : null,
+      syncLogCount,
+      lastSecuritySyncMs: bestSecurityMs > 0 ? bestSecurityMs : null,
+    };
   }
 }

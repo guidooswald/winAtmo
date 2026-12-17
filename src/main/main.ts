@@ -130,6 +130,7 @@ let secondaryTray: Tray | null = null;
 let trayUpdateSeq = 0;
 let isQuitting = false;
 let refreshTimer: NodeJS.Timeout | null = null;
+let refreshDelayTimer: NodeJS.Timeout | null = null;
 
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -1783,16 +1784,120 @@ async function runFullSync(trigger: 'startup' | 'scheduled'): Promise<void> {
   }
 }
 
-function setupRefreshSchedule(): void {
+function formatDurationShort(ms: number): string {
+  const totalSecs = Math.max(1, Math.round(ms / 1000));
+  if (totalSecs < 60) return `${totalSecs}s`;
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+interface StartupSyncDecision {
+  skip: boolean;
+  reason?: string;
+  remainingMs?: number;
+  lastSyncMs?: number;
+  intervalMs: number;
+}
+
+/**
+ * Checks SQLite sync history on startup to avoid redundant API syncs when the database
+ * was already updated within the configured refresh interval.
+ */
+function evaluateStartupSync(): StartupSyncDecision {
+  const session = store.getSession();
+  const intervalMinutes = Math.max(
+    10,
+    store.getSettings().refreshIntervalMinutes || 10
+  );
+  const intervalMs = intervalMinutes * 60 * 1000;
+
+  if (!session.loggedIn) {
+    return { skip: true, reason: 'not logged in', intervalMs };
+  }
+  if (session.authMethod === 'demo') {
+    return { skip: false, intervalMs };
+  }
+  if (store.getCachedStations().length === 0) {
+    return { skip: false, reason: 'no cached stations', intervalMs };
+  }
+
+  const dbSync = db.getLastSyncState();
+  if (dbSync.syncLogCount === 0) {
+    return {
+      skip: false,
+      reason: 'no historical sync coverage in SQLite',
+      intervalMs,
+    };
+  }
+  if (!dbSync.lastWeatherSyncMs || !Number.isFinite(dbSync.lastWeatherSyncMs)) {
+    return {
+      skip: false,
+      reason: 'no previous sync timestamp in SQLite',
+      intervalMs,
+    };
+  }
+
+  const elapsedMs = Date.now() - dbSync.lastWeatherSyncMs;
+  if (elapsedMs < -60_000) {
+    return { skip: false, reason: 'clock skew detected', intervalMs };
+  }
+
+  const clampedElapsedMs = Math.max(0, elapsedMs);
+  if (clampedElapsedMs < intervalMs) {
+    const remainingMs = Math.max(5_000, intervalMs - clampedElapsedMs);
+    return {
+      skip: true,
+      remainingMs,
+      lastSyncMs: dbSync.lastWeatherSyncMs,
+      intervalMs,
+      reason: `last sync was ${formatDurationShort(clampedElapsedMs)} ago (refresh interval: ${intervalMinutes}m; next sync in ${formatDurationShort(remainingMs)})`,
+    };
+  }
+
+  return {
+    skip: false,
+    lastSyncMs: dbSync.lastWeatherSyncMs,
+    intervalMs,
+  };
+}
+
+/**
+ * Schedules background refresh syncs, optionally delaying the first cycle when a recent
+ * startup sync was skipped so cadence stays aligned with the SQLite last-sync timestamp.
+ */
+function setupRefreshSchedule(initialDelayMs?: number): void {
+  if (refreshDelayTimer) {
+    clearTimeout(refreshDelayTimer);
+    refreshDelayTimer = null;
+  }
   if (refreshTimer) {
     clearInterval(refreshTimer);
     refreshTimer = null;
   }
 
   const minutes = Math.max(10, store.getSettings().refreshIntervalMinutes || 10);
+  const intervalMs = minutes * 60 * 1000;
+
+  if (
+    typeof initialDelayMs === 'number' &&
+    Number.isFinite(initialDelayMs) &&
+    initialDelayMs > 0 &&
+    initialDelayMs < intervalMs
+  ) {
+    refreshDelayTimer = setTimeout(() => {
+      refreshDelayTimer = null;
+      void runFullSync('scheduled');
+      refreshTimer = setInterval(async () => {
+        await runFullSync('scheduled');
+      }, intervalMs);
+    }, initialDelayMs);
+    return;
+  }
+
   refreshTimer = setInterval(async () => {
     await runFullSync('scheduled');
-  }, minutes * 60 * 1000);
+  }, intervalMs);
 }
 
 /**
@@ -3058,7 +3163,10 @@ app.whenReady().then(async () => {
   // Launch Main Window & Taskbar Widget (if autostarted by Windows, start hidden in tray/widget)
   createMainWindow(!isAutostart);
   createOrUpdateWidgetWindow();
-  setupRefreshSchedule();
+  const startupSyncDecision = evaluateStartupSync();
+  setupRefreshSchedule(
+    startupSyncDecision.skip ? startupSyncDecision.remainingMs : undefined
+  );
   setupTokenAutoUpdate();
 
   if (
@@ -3144,30 +3252,46 @@ app.whenReady().then(async () => {
 
   // Kick off an immediate startup sync once the renderer has loaded (with a fallback timer for hidden/autostart launches)
   if (store.getSession().loggedIn) {
-    let startupSyncTriggered = false;
-    let fallbackTimer: NodeJS.Timeout | null = null;
+    if (startupSyncDecision.skip) {
+      debugLogger.log(
+        'info',
+        'Sync',
+        `Skipping startup sync: ${startupSyncDecision.reason}.`
+      );
+    } else {
+      let startupSyncTriggered = false;
+      let fallbackTimer: NodeJS.Timeout | null = null;
 
-    const triggerStartupSync = () => {
-      if (startupSyncTriggered) return;
-      startupSyncTriggered = true;
-      if (fallbackTimer) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = null;
+      const triggerStartupSync = () => {
+        if (startupSyncTriggered) return;
+        startupSyncTriggered = true;
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        void runFullSync('startup');
+      };
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.once('did-finish-load', () => {
+          setTimeout(triggerStartupSync, 250);
+        });
       }
-      void runFullSync('startup');
-    };
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.once('did-finish-load', () => {
-        setTimeout(triggerStartupSync, 250);
-      });
+      fallbackTimer = setTimeout(triggerStartupSync, 2000);
     }
-    fallbackTimer = setTimeout(triggerStartupSync, 2000);
   }
 });
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (refreshDelayTimer) {
+    clearTimeout(refreshDelayTimer);
+    refreshDelayTimer = null;
+  }
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
   if (secondaryTray && !secondaryTray.isDestroyed()) {
     secondaryTray.destroy();
   }

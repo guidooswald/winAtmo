@@ -77,6 +77,17 @@ export class NetatmoClient {
   constructor(store: AppStore, db: TimeSeriesDatabase) {
     this.store = store;
     this.db = db;
+    try {
+      const dbSync = this.db.getLastSyncState();
+      if (dbSync.lastWeatherSyncMs && dbSync.lastWeatherSyncMs > 0) {
+        this.currentProgress.lastSyncAt = Math.floor(dbSync.lastWeatherSyncMs / 1000);
+      }
+      if (dbSync.lastSecuritySyncMs && dbSync.lastSecuritySyncMs > 0) {
+        this.lastSecurityFetchAt = dbSync.lastSecuritySyncMs;
+      }
+    } catch {
+      // Non-fatal on fresh or locked DB
+    }
   }
 
   /**
