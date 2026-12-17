@@ -9,6 +9,11 @@ import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   CustomThemeRecord,
+  DbBrowserOverview,
+  DbColumnInfo,
+  DbTableInfo,
+  DbTableQueryOptions,
+  DbTableQueryResult,
   MeasurePoint,
   MetricType,
   NetatmoScale,
@@ -1274,6 +1279,212 @@ export class TimeSeriesDatabase {
       lastWeatherSyncMs: bestWeatherMs > 0 ? bestWeatherMs : null,
       syncLogCount,
       lastSecuritySyncMs: bestSecurityMs > 0 ? bestSecurityMs : null,
+    };
+  }
+
+  /** Safely quotes a validated SQLite table or column identifier. */
+  private quoteIdentifier(ident: string): string {
+    return `"${ident.replace(/"/g, '""')}"`;
+  }
+
+  /** Lists all user-defined tables present in the SQLite database. */
+  private getValidTableNames(): string[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT name
+        FROM sqlite_master
+        WHERE type = 'table'
+          AND name NOT LIKE 'sqlite_%'
+        ORDER BY name ASC
+      `
+      )
+      .all() as Array<{ name: string }>;
+    return rows.map((r) => String(r.name));
+  }
+
+  /** Reads SQLite column schema metadata for a validated table name. */
+  private getTableColumns(tableName: string): DbColumnInfo[] {
+    const rows = this.db
+      .prepare(`PRAGMA table_info(${this.quoteIdentifier(tableName)})`)
+      .all() as Array<{
+      name: string;
+      type: string | null;
+      notnull: number;
+      pk: number;
+      dflt_value: unknown;
+    }>;
+
+    return rows.map((r) => ({
+      name: String(r.name),
+      type: r.type ? String(r.type) : 'ANY',
+      notNull: Boolean(r.notnull),
+      pk: Number(r.pk || 0),
+      defaultValue:
+        r.dflt_value === null || r.dflt_value === undefined
+          ? null
+          : String(r.dflt_value),
+    }));
+  }
+
+  /** Returns the database path, file size, and table/column inventory for the Database Viewer. */
+  public getDatabaseBrowserOverview(): DbBrowserOverview {
+    let fileSizeBytes = 0;
+    try {
+      if (fs.existsSync(this.dbPath)) {
+        fileSizeBytes += fs.statSync(this.dbPath).size;
+      }
+      if (fs.existsSync(this.dbPath + '-wal')) {
+        fileSizeBytes += fs.statSync(this.dbPath + '-wal').size;
+      }
+    } catch {}
+
+    const tableNames = this.getValidTableNames();
+    const tables: DbTableInfo[] = tableNames.map((name) => {
+      const columns = this.getTableColumns(name);
+      const countRow = this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM ${this.quoteIdentifier(name)}`)
+        .get() as { cnt: number } | undefined;
+      return {
+        name,
+        rowCount: Number(countRow?.cnt || 0),
+        columns,
+      };
+    });
+
+    return {
+      dbPath: this.dbPath,
+      fileSizeBytes,
+      tables,
+    };
+  }
+
+  /**
+   * Executes a validated read-only paginated, sorted, and search-filtered query
+   * against any table in `winatmo-history.sqlite`.
+   */
+  public queryTableRows(options: DbTableQueryOptions): DbTableQueryResult {
+    const validTables = this.getValidTableNames();
+    if (!options?.table || !validTables.includes(options.table)) {
+      throw new Error(`Unknown database table: ${String(options?.table || '')}`);
+    }
+
+    const table = options.table;
+    const quotedTable = this.quoteIdentifier(table);
+    const columns = this.getTableColumns(table);
+    const validColNames = new Set(columns.map((c) => c.name));
+
+    const pageSize = Math.min(
+      200,
+      Math.max(10, Math.floor(Number(options.pageSize) || 50))
+    );
+    const requestedPage = Math.max(1, Math.floor(Number(options.page) || 1));
+
+    let sortBy: string | null = null;
+    let sortDir: 'asc' | 'desc' = 'desc';
+    if (options.sortBy && validColNames.has(options.sortBy)) {
+      sortBy = options.sortBy;
+      sortDir = options.sortDir === 'asc' ? 'asc' : 'desc';
+    } else if (validColNames.has('ts')) {
+      sortBy = 'ts';
+      sortDir = 'desc';
+    } else if (validColNames.has('time')) {
+      sortBy = 'time';
+      sortDir = 'desc';
+    } else if (validColNames.has('updated_at')) {
+      sortBy = 'updated_at';
+      sortDir = 'desc';
+    } else if (validColNames.has('id')) {
+      sortBy = 'id';
+      sortDir = 'desc';
+    } else if (columns.length > 0) {
+      sortBy = columns[0].name;
+      sortDir = 'asc';
+    }
+
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM ${quotedTable}`)
+      .get() as { cnt: number } | undefined;
+    const totalRows = Number(totalRow?.cnt || 0);
+
+    const trimmedSearch =
+      typeof options.search === 'string' ? options.search.trim() : '';
+    let whereClause = '';
+    const whereParams: string[] = [];
+    if (trimmedSearch.length > 0 && columns.length > 0) {
+      const escapedSearch = trimmedSearch
+        .replace(/\\/g, '\\\\')
+        .replace(/%/g, '\\%')
+        .replace(/_/g, '\\_');
+      const likePattern = `%${escapedSearch}%`;
+      const predicates = columns.map((c) => {
+        whereParams.push(likePattern);
+        return `CAST(${this.quoteIdentifier(c.name)} AS TEXT) LIKE ? ESCAPE '\\'`;
+      });
+      whereClause = `WHERE (${predicates.join(' OR ')})`;
+    }
+
+    let filteredRows = totalRows;
+    if (whereClause) {
+      const filteredRow = this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM ${quotedTable} ${whereClause}`)
+        .get(...whereParams) as { cnt: number } | undefined;
+      filteredRows = Number(filteredRow?.cnt || 0);
+    }
+
+    const maxPage = Math.max(1, Math.ceil(filteredRows / pageSize));
+    const page = Math.min(requestedPage, maxPage);
+    const offset = (page - 1) * pageSize;
+
+    const colList =
+      columns.length > 0
+        ? columns.map((c) => this.quoteIdentifier(c.name)).join(', ')
+        : '*';
+    const orderClause = sortBy
+      ? `ORDER BY ${this.quoteIdentifier(sortBy)} ${sortDir.toUpperCase()}`
+      : '';
+
+    const rawRows = this.db
+      .prepare(
+        `SELECT ${colList} FROM ${quotedTable} ${whereClause} ${orderClause} LIMIT ? OFFSET ?`
+      )
+      .all(...whereParams, pageSize, offset) as Array<Record<string, unknown>>;
+
+    const rows: Array<Record<string, string | number | null>> = rawRows.map(
+      (raw) => {
+        const clean: Record<string, string | number | null> = {};
+        for (const col of columns) {
+          const val = raw[col.name];
+          if (val === null || val === undefined) {
+            clean[col.name] = null;
+          } else if (typeof val === 'number') {
+            clean[col.name] = Number.isFinite(val) ? val : null;
+          } else if (typeof val === 'bigint') {
+            clean[col.name] =
+              val >= BigInt(Number.MIN_SAFE_INTEGER) &&
+              val <= BigInt(Number.MAX_SAFE_INTEGER)
+                ? Number(val)
+                : val.toString();
+          } else if (val instanceof Uint8Array) {
+            clean[col.name] = `[BLOB ${val.byteLength} bytes]`;
+          } else {
+            clean[col.name] = String(val);
+          }
+        }
+        return clean;
+      }
+    );
+
+    return {
+      table,
+      columns,
+      rows,
+      totalRows,
+      filteredRows,
+      page,
+      pageSize,
+      sortBy,
+      sortDir,
     };
   }
 }

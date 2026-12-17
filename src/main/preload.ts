@@ -6,6 +6,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AccountInfo,
   CustomThemeRecord,
+  DbBrowserOverview,
+  DbTableQueryOptions,
+  DbTableQueryResult,
   DebugStreamEvent,
   DebugTelemetrySnapshot,
   MeasureQueryRequest,
@@ -214,6 +217,13 @@ export interface WinAtmoAPI {
   getDebugSnapshot: () => Promise<DebugTelemetrySnapshot>;
   clearDebugLogs: () => Promise<DebugTelemetrySnapshot>;
 
+  // SQLite Database Viewer
+  openDatabaseViewer: () => void;
+  getDatabaseOverview: () => Promise<DbBrowserOverview>;
+  queryDatabaseTable: (
+    options: DbTableQueryOptions
+  ) => Promise<DbTableQueryResult>;
+
   // Theme Editor & Custom Themes
   openThemeEditor: (themeId?: string) => void;
   getCustomThemes: () => Promise<CustomThemeRecord[]>;
@@ -381,6 +391,10 @@ const api: WinAtmoAPI = {
   openDebugWindow: () => ipcRenderer.send('debug:open-window'),
   getDebugSnapshot: () => ipcRenderer.invoke('debug:get-snapshot'),
   clearDebugLogs: () => ipcRenderer.invoke('debug:clear'),
+
+  openDatabaseViewer: () => ipcRenderer.send('db:open-viewer'),
+  getDatabaseOverview: () => ipcRenderer.invoke('db:list-tables'),
+  queryDatabaseTable: (options) => ipcRenderer.invoke('db:query-table', options),
 
   openThemeEditor: (themeId?: string) =>
     ipcRenderer.send('themes:open-editor', themeId),

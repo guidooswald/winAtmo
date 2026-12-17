@@ -385,6 +385,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const handleOpenDatabaseViewer = () => {
+    if (typeof window.winatmo?.openDatabaseViewer === 'function') {
+      setDebugRestartNeeded(false);
+      window.winatmo.openDatabaseViewer();
+    } else {
+      setDebugRestartNeeded(true);
+    }
+  };
+
   const loadKeysInfo = async () => {
     try {
       const info = await window.winatmo.getStoredApiKeysInfo();
@@ -830,6 +839,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           <div className="storage-actions-row">
+            <button
+              className="action-btn primary"
+              onClick={handleOpenDatabaseViewer}
+              title="Browse all tables and records stored in the local SQLite database"
+            >
+              <Database size={14} />
+              Database Viewer
+            </button>
             <button
               className="action-btn subtle"
               onClick={handleOpenDebugWindow}

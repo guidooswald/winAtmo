@@ -678,3 +678,49 @@ export interface StationForecastPayload {
   attribution: string;
   error?: string;
 }
+
+/** Column schema metadata returned by SQLite `PRAGMA table_info` for the Database Viewer. */
+export interface DbColumnInfo {
+  name: string;
+  type: string;
+  notNull: boolean;
+  pk: number;
+  defaultValue: string | null;
+}
+
+/** Table summary metadata and column definitions for the SQLite Database Viewer. */
+export interface DbTableInfo {
+  name: string;
+  rowCount: number;
+  columns: DbColumnInfo[];
+}
+
+/** Overview payload listing database location, size, and all user tables. */
+export interface DbBrowserOverview {
+  dbPath: string;
+  fileSizeBytes: number;
+  tables: DbTableInfo[];
+}
+
+/** Paginated, sorted, and filtered query parameters for browsing a SQLite table. */
+export interface DbTableQueryOptions {
+  table: string;
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+}
+
+/** Paginated table query result returned to the SQLite Database Viewer. */
+export interface DbTableQueryResult {
+  table: string;
+  columns: DbColumnInfo[];
+  rows: Array<Record<string, string | number | null>>;
+  totalRows: number;
+  filteredRows: number;
+  page: number;
+  pageSize: number;
+  sortBy: string | null;
+  sortDir: 'asc' | 'desc';
+}

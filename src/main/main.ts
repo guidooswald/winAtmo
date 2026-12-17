@@ -97,6 +97,7 @@ import { resolveWeathermapUrl } from './weathermapUrl';
 import {
   AccountInfo,
   CustomThemeRecord,
+  DbTableQueryOptions,
   MeasureQueryRequest,
   MeasureQueryStatus,
   MeasureSeries,
@@ -116,6 +117,7 @@ let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
 let debugWindow: BrowserWindow | null = null;
 let themeEditorWindow: BrowserWindow | null = null;
+let dbViewerWindow: BrowserWindow | null = null;
 let isWidgetExpanded = false;
 let widgetExpandDirection: 'up' | 'down' = 'up';
 let widgetTargetSize = { width: 420, height: 48 };
@@ -588,6 +590,9 @@ function applyNativeWindowTheme(themeId?: string): void {
   if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
     themeEditorWindow.setBackgroundColor(bg);
   }
+  if (dbViewerWindow && !dbViewerWindow.isDestroyed()) {
+    dbViewerWindow.setBackgroundColor(bg);
+  }
 }
 
 let mainBoundsSaveTimeout: NodeJS.Timeout | null = null;
@@ -848,6 +853,9 @@ function createMainWindow(shouldShow = true): void {
       if (debugWindow && !debugWindow.isDestroyed()) debugWindow.close();
       if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
         themeEditorWindow.close();
+      }
+      if (dbViewerWindow && !dbViewerWindow.isDestroyed()) {
+        dbViewerWindow.close();
       }
       if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.close();
     }
@@ -1337,7 +1345,91 @@ function createOrShowThemeEditorWindow(initialThemeId?: string): void {
   });
 }
 
-/** Sends an IPC push event to all currently alive main, widget, debug, and theme editor windows. */
+/** Opens (or focuses) the frameless SQLite Database Viewer window. */
+function createOrShowDbViewerWindow(): void {
+  if (dbViewerWindow && !dbViewerWindow.isDestroyed()) {
+    if (dbViewerWindow.isMinimized()) dbViewerWindow.restore();
+    dbViewerWindow.show();
+    dbViewerWindow.focus();
+    return;
+  }
+
+  const settings = store ? store.getSettings() : null;
+  const currentTheme = settings ? settings.theme : 'fluent-dark';
+  const initialBg = THEME_BG_COLORS[currentTheme] || '#090d16';
+
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const workArea = primaryDisplay.workArea;
+  const width = Math.min(1320, Math.max(880, workArea.width - 80));
+  const height = Math.min(840, Math.max(580, workArea.height - 80));
+
+  dbViewerWindow = new BrowserWindow({
+    width,
+    height,
+    minWidth: 820,
+    minHeight: 520,
+    center: true,
+    backgroundColor: initialBg,
+    darkTheme: !LIGHT_THEME_IDS.has(currentTheme),
+    autoHideMenuBar: true,
+    frame: false,
+    title: 'winAtmo • SQLite Database Viewer',
+    icon: getAppWindowIcon(),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+    show: true,
+  });
+
+  dbViewerWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  attachWindowSecurityGuards(dbViewerWindow);
+
+  dbViewerWindow.on('page-title-updated', (e) => {
+    e.preventDefault();
+  });
+
+  dbViewerWindow.on('maximize', () => {
+    dbViewerWindow?.webContents.send('window:maximized-change', true);
+  });
+
+  dbViewerWindow.on('unmaximize', () => {
+    dbViewerWindow?.webContents.send('window:maximized-change', false);
+  });
+
+  dbViewerWindow.on('closed', () => {
+    dbViewerWindow = null;
+  });
+
+  dbViewerWindow.once('ready-to-show', () => {
+    if (!dbViewerWindow || dbViewerWindow.isDestroyed()) return;
+    if (dbViewerWindow.isMinimized()) dbViewerWindow.restore();
+    dbViewerWindow.show();
+    dbViewerWindow.focus();
+  });
+
+  const entry = getRendererEntryUrl('db-viewer');
+  if (entry.isDev) {
+    dbViewerWindow.loadURL(entry.url);
+  } else {
+    dbViewerWindow.loadFile(entry.filePath, { query: { mode: 'db-viewer' } });
+  }
+
+  dbViewerWindow.webContents.on('did-fail-load', () => {
+    dbViewerWindow?.loadFile(entry.filePath, { query: { mode: 'db-viewer' } });
+  });
+
+  dbViewerWindow.webContents.on('before-input-event', (event, input) => {
+    if (!app.isPackaged && input.key === 'F12' && input.type === 'keyDown') {
+      dbViewerWindow?.webContents.toggleDevTools();
+      event.preventDefault();
+    }
+  });
+}
+
+/** Sends an IPC push event to all currently alive main, widget, debug, theme editor, and database viewer windows. */
 function broadcastToAllWindows(channel: string, payload: any): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
@@ -1350,6 +1442,9 @@ function broadcastToAllWindows(channel: string, payload: any): void {
   }
   if (themeEditorWindow && !themeEditorWindow.isDestroyed()) {
     themeEditorWindow.webContents.send(channel, payload);
+  }
+  if (dbViewerWindow && !dbViewerWindow.isDestroyed()) {
+    dbViewerWindow.webContents.send(channel, payload);
   }
 }
 
@@ -2947,6 +3042,19 @@ const MICROSOFT_STORE_WEB_URL =
   handleTrustedIpc('debug:clear', () => {
     debugLogger.clear();
     return debugLogger.getSnapshot();
+  });
+
+  // SQLite Database Viewer IPC
+  onTrustedIpc('db:open-viewer', () => {
+    createOrShowDbViewerWindow();
+  });
+
+  handleTrustedIpc('db:list-tables', () => {
+    return db.getDatabaseBrowserOverview();
+  });
+
+  handleTrustedIpc('db:query-table', (_e, options: DbTableQueryOptions) => {
+    return db.queryTableRows(options);
   });
 
   // Theme Editor & Custom Themes IPC

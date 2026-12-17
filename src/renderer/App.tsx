@@ -49,6 +49,7 @@ import { SettingsView } from './components/SettingsView';
 import { TaskbarWidget } from './components/TaskbarWidget';
 import { DebugConsoleWindow } from './components/DebugConsoleWindow';
 import { ThemeEditorWindow } from './components/ThemeEditorWindow';
+import { DatabaseViewerWindow } from './components/DatabaseViewerWindow';
 import { SyncOverlayWindow } from './components/SyncOverlayWindow';
 import { WindowTopBar } from './components/WindowTopBar';
 import { applyThemeToDocument, setCustomThemes, THEMES } from './utils/themes';
@@ -129,6 +130,10 @@ export const App: React.FC = () => {
 
   if (mode === 'theme-editor') {
     return <ThemeEditorWindow />;
+  }
+
+  if (mode === 'db-viewer') {
+    return <DatabaseViewerWindow />;
   }
 
   return <MainStudioApp />;
