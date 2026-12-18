@@ -224,6 +224,12 @@ export interface WinAtmoAPI {
     options: DbTableQueryOptions
   ) => Promise<DbTableQueryResult>;
 
+  // Windows Notifications
+  sendTestAirQualityNotification: () => Promise<{
+    success: boolean;
+    error?: string;
+  }>;
+
   // Theme Editor & Custom Themes
   openThemeEditor: (themeId?: string) => void;
   getCustomThemes: () => Promise<CustomThemeRecord[]>;
@@ -395,6 +401,9 @@ const api: WinAtmoAPI = {
   openDatabaseViewer: () => ipcRenderer.send('db:open-viewer'),
   getDatabaseOverview: () => ipcRenderer.invoke('db:list-tables'),
   queryDatabaseTable: (options) => ipcRenderer.invoke('db:query-table', options),
+
+  sendTestAirQualityNotification: () =>
+    ipcRenderer.invoke('notifications:test-air-quality'),
 
   openThemeEditor: (themeId?: string) =>
     ipcRenderer.send('themes:open-editor', themeId),

@@ -139,6 +139,14 @@ const DEFAULT_SETTINGS: UserSettings = {
   storeSecurityData: true,
   minimizeToTray: true,
   launchOnStartup: false,
+  airQualityAlertsEnabled: false,
+  airQualityAlertCo2Enabled: true,
+  airQualityAlertCo2Threshold: 1600,
+  airQualityAlertHumidityEnabled: true,
+  airQualityAlertHumidityThreshold: 70,
+  airQualityAlertLowTempEnabled: true,
+  airQualityAlertLowTempThresholdC: 16,
+  airQualityAlertCooldownMinutes: 60,
 };
 
 const DEFAULT_SESSION: SessionData = {

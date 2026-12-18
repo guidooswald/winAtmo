@@ -11,6 +11,7 @@ import {
   shell,
   Tray,
   Menu,
+  Notification,
   nativeImage,
   nativeTheme,
   screen,
@@ -88,6 +89,11 @@ import {
   stopRadarCacheServer,
 } from './radarService';
 import { getStationForecast } from './forecastService';
+import {
+  AirQualityAlertManager,
+  buildTestNotificationPayload,
+  formatAirQualityNotification,
+} from './airQualityAlerts';
 import { resolveWeathermapUrl } from './weathermapUrl';
 /**
  * @module main/main
@@ -133,6 +139,7 @@ let trayUpdateSeq = 0;
 let isQuitting = false;
 let refreshTimer: NodeJS.Timeout | null = null;
 let refreshDelayTimer: NodeJS.Timeout | null = null;
+const airQualityAlerts = new AirQualityAlertManager();
 
 // Single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -338,6 +345,14 @@ const ALLOWED_SETTINGS_KEYS = new Set<string>([
   'storeSecurityData',
   'minimizeToTray',
   'launchOnStartup',
+  'airQualityAlertsEnabled',
+  'airQualityAlertCo2Enabled',
+  'airQualityAlertCo2Threshold',
+  'airQualityAlertHumidityEnabled',
+  'airQualityAlertHumidityThreshold',
+  'airQualityAlertLowTempEnabled',
+  'airQualityAlertLowTempThresholdC',
+  'airQualityAlertCooldownMinutes',
 ]);
 
 /** Filters incoming renderer settings updates through an explicit key allowlist (excluding secrets/prototypes). */
@@ -361,6 +376,51 @@ function sanitizePartialSettings(input: unknown): Partial<UserSettings> {
     clean.refreshIntervalMinutes = Math.max(
       10,
       Math.min(60, Math.round(Number(clean.refreshIntervalMinutes) || 10))
+    );
+  }
+  if (clean.airQualityAlertsEnabled !== undefined) {
+    clean.airQualityAlertsEnabled = Boolean(clean.airQualityAlertsEnabled);
+  }
+  if (clean.airQualityAlertCo2Enabled !== undefined) {
+    clean.airQualityAlertCo2Enabled = Boolean(clean.airQualityAlertCo2Enabled);
+  }
+  if (clean.airQualityAlertHumidityEnabled !== undefined) {
+    clean.airQualityAlertHumidityEnabled = Boolean(
+      clean.airQualityAlertHumidityEnabled
+    );
+  }
+  if (clean.airQualityAlertLowTempEnabled !== undefined) {
+    clean.airQualityAlertLowTempEnabled = Boolean(
+      clean.airQualityAlertLowTempEnabled
+    );
+  }
+  if (clean.airQualityAlertCo2Threshold !== undefined) {
+    const raw = Number(clean.airQualityAlertCo2Threshold);
+    clean.airQualityAlertCo2Threshold = Math.max(
+      600,
+      Math.min(5000, Math.round(Number.isFinite(raw) ? raw : 1600))
+    );
+  }
+  if (clean.airQualityAlertHumidityThreshold !== undefined) {
+    const raw = Number(clean.airQualityAlertHumidityThreshold);
+    clean.airQualityAlertHumidityThreshold = Math.max(
+      50,
+      Math.min(95, Math.round(Number.isFinite(raw) ? raw : 70))
+    );
+  }
+  if (clean.airQualityAlertLowTempThresholdC !== undefined) {
+    const raw = Number(clean.airQualityAlertLowTempThresholdC);
+    const safeVal = Number.isFinite(raw) ? raw : 16;
+    clean.airQualityAlertLowTempThresholdC = Math.max(
+      0,
+      Math.min(25, Math.round(safeVal * 2) / 2)
+    );
+  }
+  if (clean.airQualityAlertCooldownMinutes !== undefined) {
+    const raw = Number(clean.airQualityAlertCooldownMinutes);
+    clean.airQualityAlertCooldownMinutes = Math.max(
+      10,
+      Math.min(1440, Math.round(Number.isFinite(raw) ? raw : 60))
     );
   }
   return clean as Partial<UserSettings>;
@@ -1825,6 +1885,65 @@ function setupTokenAutoUpdate(): void {
   }, 3 * 60 * 1000);
 }
 
+/** Displays a native Windows toast notification and focuses the relevant sensor if clicked. */
+function showWindowsNotification(payload: {
+  title: string;
+  body: string;
+  focusModuleId?: string;
+  focusMetric?: string;
+}): { sent: boolean; error?: string } {
+  try {
+    if (!Notification.isSupported()) {
+      return {
+        sent: false,
+        error: 'System notifications are not supported in this environment.',
+      };
+    }
+    const notification = new Notification({
+      title: payload.title,
+      body: payload.body,
+      icon: resolveAppIconPath('icon.png') || createTrayNativeImage(),
+    });
+    notification.on('click', () => {
+      showMainWindow(payload.focusModuleId, payload.focusMetric);
+    });
+    notification.show();
+    return { sent: true };
+  } catch (err: any) {
+    return {
+      sent: false,
+      error: err?.message || 'Failed to display Windows notification.',
+    };
+  }
+}
+
+/** Evaluates live indoor readings against alert thresholds and shows a Windows notification if needed. */
+function evaluateAndNotifyAirQuality(stations: WeatherStation[]): void {
+  if (!store || !Array.isArray(stations) || stations.length === 0) return;
+  const settings = store.getSettings();
+  const events = airQualityAlerts.evaluate(stations, settings);
+  if (events.length === 0) return;
+
+  const payload = formatAirQualityNotification(events, settings);
+  if (!payload) return;
+
+  const res = showWindowsNotification(payload);
+  if (res.sent) {
+    debugLogger.log(
+      'info',
+      'AirQualityAlert',
+      `Sent Windows notification: ${payload.title}`,
+      payload.body
+    );
+  } else {
+    debugLogger.log(
+      'warn',
+      'AirQualityAlert',
+      `Could not send Windows notification: ${res.error || 'unknown error'}`
+    );
+  }
+}
+
 /**
  * Executes a full weather, security, and historical measurement synchronization
  * cycle and broadcasts updated data and taskbar icons.
@@ -1852,8 +1971,10 @@ async function runFullSync(trigger: 'startup' | 'scheduled'): Promise<void> {
 
   try {
     await client.syncHistoricalData();
-    broadcastToAllWindows('stations:updated', store.getCachedStations());
+    const updatedStations = store.getCachedStations();
+    broadcastToAllWindows('stations:updated', updatedStations);
     updateTrayTooltipAndMenu();
+    evaluateAndNotifyAirQuality(updatedStations);
   } catch (err) {
     console.warn(`[Main] ${trigger} station sync error:`, err);
   }
@@ -2418,6 +2539,7 @@ function registerIpcHandlers(): void {
       const wasDemo = store.getSession().authMethod === 'demo';
       await webAuth.clearWebSession();
       client.resetApiCaches();
+      airQualityAlerts.reset();
       store.clearSession(
         Boolean(payload?.eraseDatabase || payload?.clearStoredKeys)
       );
@@ -2447,6 +2569,7 @@ function registerIpcHandlers(): void {
     const stations = await client.fetchStations({ force: true });
     broadcastToAllWindows('stations:updated', stations);
     updateTrayTooltipAndMenu();
+    evaluateAndNotifyAirQuality(stations);
     return stations;
   });
 
@@ -2496,8 +2619,10 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const progress = await client.syncHistoricalData(options);
-      broadcastToAllWindows('stations:updated', store.getCachedStations());
+      const updatedStations = store.getCachedStations();
+      broadcastToAllWindows('stations:updated', updatedStations);
       updateTrayTooltipAndMenu();
+      evaluateAndNotifyAirQuality(updatedStations);
       return progress;
     }
   );
@@ -2667,6 +2792,28 @@ function registerIpcHandlers(): void {
 
     broadcastToAllWindows('settings:updated', updatedPublic);
     updateTrayTooltipAndMenu();
+
+    if (partial.airQualityAlertsEnabled === false) {
+      airQualityAlerts.reset();
+    }
+    if (
+      partial.airQualityAlertCo2Threshold !== undefined ||
+      partial.airQualityAlertCo2Enabled === false
+    ) {
+      airQualityAlerts.reset('co2');
+    }
+    if (
+      partial.airQualityAlertHumidityThreshold !== undefined ||
+      partial.airQualityAlertHumidityEnabled === false
+    ) {
+      airQualityAlerts.reset('humidity');
+    }
+    if (
+      partial.airQualityAlertLowTempThresholdC !== undefined ||
+      partial.airQualityAlertLowTempEnabled === false
+    ) {
+      airQualityAlerts.reset('low_temp');
+    }
 
     // If user increased historyDays or turned on historyMaxMode, trigger background sync automatically!
     const historyExpanded =
@@ -3057,6 +3204,13 @@ const MICROSOFT_STORE_WEB_URL =
     return db.queryTableRows(options);
   });
 
+  handleTrustedIpc('notifications:test-air-quality', () => {
+    const res = showWindowsNotification(
+      buildTestNotificationPayload(store.getSettings())
+    );
+    return { success: res.sent, error: res.error };
+  });
+
   // Theme Editor & Custom Themes IPC
   onTrustedIpc('themes:open-editor', (_e, themeId?: string) => {
     createOrShowThemeEditorWindow(
@@ -3366,6 +3520,7 @@ app.whenReady().then(async () => {
         'Sync',
         `Skipping startup sync: ${startupSyncDecision.reason}.`
       );
+      evaluateAndNotifyAirQuality(store.getCachedStations());
     } else {
       let startupSyncTriggered = false;
       let fallbackTimer: NodeJS.Timeout | null = null;

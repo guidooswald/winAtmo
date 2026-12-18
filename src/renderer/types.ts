@@ -355,6 +355,14 @@ export interface UserSettings {
   storeSecurityData: boolean; // When true (default), stores cameras, persons, and events in SQLite
   minimizeToTray: boolean;
   launchOnStartup: boolean;
+  airQualityAlertsEnabled?: boolean; // Default false (Windows toast notifications off by default)
+  airQualityAlertCo2Enabled?: boolean; // Default true when alerts enabled
+  airQualityAlertCo2Threshold?: number; // Default 1600 ppm
+  airQualityAlertHumidityEnabled?: boolean; // Default true when alerts enabled
+  airQualityAlertHumidityThreshold?: number; // Default 70 %
+  airQualityAlertLowTempEnabled?: boolean; // Default true when alerts enabled
+  airQualityAlertLowTempThresholdC?: number; // Default 16 °C (stored internally in Celsius)
+  airQualityAlertCooldownMinutes?: number; // Default 60 minutes per module & condition
 }
 
 /** Serialized session cookie captured during Netatmo web login. */

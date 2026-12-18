@@ -7921,3 +7921,80 @@ body {
   align-items: center;
   gap: 6px;
 }
+
+/* ========================================================
+   WINDOWS AIR QUALITY NOTIFICATION SETTINGS
+   ======================================================== */
+.air-alert-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.air-alert-rule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: var(--border-width) solid var(--border-subtle);
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.air-alert-rule-card.disabled {
+  opacity: 0.62;
+}
+
+.air-alert-rule-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.air-alert-rule-header .checkbox-row {
+  font-weight: 600;
+}
+
+.air-alert-threshold-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.air-alert-unit {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.air-alert-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.air-alert-status-msg {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.air-alert-status-msg.ok {
+  color: var(--accent-emerald);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.air-alert-status-msg.err {
+  color: var(--accent-rose);
+  border-color: rgba(244, 63, 94, 0.4);
+}

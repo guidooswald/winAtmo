@@ -5,9 +5,13 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Bell,
+  BellRing,
   CheckCircle2,
   Database,
+  Droplets,
   ExternalLink,
   Gauge,
   Globe,
@@ -25,6 +29,7 @@ import {
   Sliders,
   Sun,
   Terminal,
+  Thermometer,
   Trash2,
   Unlock,
 } from 'lucide-react';
@@ -373,6 +378,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingKeys, setSavingKeys] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [refreshingToken, setRefreshingToken] = useState<boolean>(false);
+  const [testAlertStatus, setTestAlertStatus] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+
+  const handleSendTestNotification = async () => {
+    try {
+      const res = await window.winatmo.sendTestAirQualityNotification();
+      if (res?.success) {
+        setTestAlertStatus({
+          ok: true,
+          text: 'Test notification sent to Windows.',
+        });
+      } else {
+        setTestAlertStatus({
+          ok: false,
+          text: res?.error || 'Could not send Windows notification.',
+        });
+      }
+    } catch (err: any) {
+      setTestAlertStatus({
+        ok: false,
+        text: err?.message || 'Could not send Windows notification.',
+      });
+    }
+    setTimeout(() => setTestAlertStatus(null), 5000);
+  };
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [debugRestartNeeded, setDebugRestartNeeded] = useState<boolean>(false);
 
@@ -1520,6 +1552,342 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* 3b. Windows Air Quality Notifications */}
+      <div className="settings-card">
+        <div className="settings-card-header">
+          <div className="settings-title-group">
+            <Bell size={18} className="accent-icon" />
+            <div>
+              <h3>Windows Air Quality Notifications</h3>
+              <p>
+                Send Windows notifications when indoor sensors detect high CO₂,
+                high humidity, or low temperatures.
+              </p>
+            </div>
+          </div>
+          <div className="storage-actions-row">
+            <div className="inline-input-row" style={{ marginTop: 0 }}>
+              <button
+                type="button"
+                className={`pill-btn ${
+                  !settings.airQualityAlertsEnabled ? 'active' : ''
+                }`}
+                onClick={() =>
+                  onUpdateSettings({ airQualityAlertsEnabled: false })
+                }
+              >
+                Off
+              </button>
+              <button
+                type="button"
+                className={`pill-btn ${
+                  settings.airQualityAlertsEnabled ? 'active' : ''
+                }`}
+                onClick={() =>
+                  onUpdateSettings({ airQualityAlertsEnabled: true })
+                }
+              >
+                Enabled
+              </button>
+            </div>
+            <button
+              type="button"
+              className="action-btn subtle"
+              onClick={handleSendTestNotification}
+              title="Send a sample Windows notification with current rules"
+            >
+              <BellRing size={14} /> Send Test
+            </button>
+          </div>
+        </div>
+
+        {testAlertStatus && (
+          <div
+            className={`air-alert-status-msg ${
+              testAlertStatus.ok ? 'ok' : 'err'
+            }`}
+          >
+            {testAlertStatus.text}
+          </div>
+        )}
+
+        {!settings.airQualityAlertsEnabled ? (
+          <small className="field-hint">
+            Notifications are off by default. Enable to configure indoor CO₂,
+            humidity, and temperature thresholds.
+          </small>
+        ) : (
+          <>
+            {(() => {
+              const co2Enabled = settings.airQualityAlertCo2Enabled !== false;
+              const co2Threshold =
+                settings.airQualityAlertCo2Threshold ?? 1600;
+              const humidityEnabled =
+                settings.airQualityAlertHumidityEnabled !== false;
+              const humidityThreshold =
+                settings.airQualityAlertHumidityThreshold ?? 70;
+              const lowTempEnabled =
+                settings.airQualityAlertLowTempEnabled !== false;
+              const lowTempC =
+                settings.airQualityAlertLowTempThresholdC ?? 16;
+              const isF = settings.temperatureUnit === 'F';
+              const lowTempDisplay = isF
+                ? Math.round((lowTempC * 9) / 5 + 32)
+                : lowTempC;
+              const cooldownMins =
+                settings.airQualityAlertCooldownMinutes ?? 60;
+
+              return (
+                <>
+                  <div className="air-alert-rules-grid">
+                    {/* High CO2 Rule */}
+                    <div
+                      className={`air-alert-rule-card${
+                        co2Enabled ? '' : ' disabled'
+                      }`}
+                    >
+                      <div className="air-alert-rule-header">
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={co2Enabled}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                airQualityAlertCo2Enabled: e.target.checked,
+                              })
+                            }
+                          />
+                          <Activity size={14} className="accent-icon" />
+                          <span>High CO₂</span>
+                        </label>
+                      </div>
+                      <div className="air-alert-threshold-row">
+                        <span>Alert at ≥</span>
+                        <input
+                          type="number"
+                          className="num-input"
+                          min={600}
+                          max={5000}
+                          step={50}
+                          disabled={!co2Enabled}
+                          value={co2Threshold}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              airQualityAlertCo2Threshold: Number(
+                                e.target.value
+                              ),
+                            })
+                          }
+                        />
+                        <span className="air-alert-unit">ppm</span>
+                      </div>
+                      <div className="air-alert-presets">
+                        {[1150, 1600, 2000].map((ppm) => (
+                          <button
+                            key={ppm}
+                            type="button"
+                            disabled={!co2Enabled}
+                            className={`pill-btn ${
+                              co2Threshold === ppm ? 'active' : ''
+                            }`}
+                            onClick={() =>
+                              onUpdateSettings({
+                                airQualityAlertCo2Threshold: ppm,
+                              })
+                            }
+                          >
+                            {ppm}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* High Humidity Rule */}
+                    <div
+                      className={`air-alert-rule-card${
+                        humidityEnabled ? '' : ' disabled'
+                      }`}
+                    >
+                      <div className="air-alert-rule-header">
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={humidityEnabled}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                airQualityAlertHumidityEnabled:
+                                  e.target.checked,
+                              })
+                            }
+                          />
+                          <Droplets size={14} className="accent-icon" />
+                          <span>High Humidity</span>
+                        </label>
+                      </div>
+                      <div className="air-alert-threshold-row">
+                        <span>Alert at ≥</span>
+                        <input
+                          type="number"
+                          className="num-input"
+                          min={50}
+                          max={95}
+                          step={1}
+                          disabled={!humidityEnabled}
+                          value={humidityThreshold}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              airQualityAlertHumidityThreshold: Number(
+                                e.target.value
+                              ),
+                            })
+                          }
+                        />
+                        <span className="air-alert-unit">%</span>
+                      </div>
+                      <div className="air-alert-presets">
+                        {[65, 70, 75].map((pct) => (
+                          <button
+                            key={pct}
+                            type="button"
+                            disabled={!humidityEnabled}
+                            className={`pill-btn ${
+                              humidityThreshold === pct ? 'active' : ''
+                            }`}
+                            onClick={() =>
+                              onUpdateSettings({
+                                airQualityAlertHumidityThreshold: pct,
+                              })
+                            }
+                          >
+                            {pct}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Low Indoor Temperature Rule */}
+                    <div
+                      className={`air-alert-rule-card${
+                        lowTempEnabled ? '' : ' disabled'
+                      }`}
+                    >
+                      <div className="air-alert-rule-header">
+                        <label className="checkbox-row">
+                          <input
+                            type="checkbox"
+                            checked={lowTempEnabled}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                airQualityAlertLowTempEnabled: e.target.checked,
+                              })
+                            }
+                          />
+                          <Thermometer size={14} className="accent-icon" />
+                          <span>Low Indoor Temp</span>
+                        </label>
+                      </div>
+                      <div className="air-alert-threshold-row">
+                        <span>Alert at ≤</span>
+                        <input
+                          type="number"
+                          className="num-input"
+                          min={isF ? 32 : 0}
+                          max={isF ? 77 : 25}
+                          step={isF ? 1 : 0.5}
+                          disabled={!lowTempEnabled}
+                          value={lowTempDisplay}
+                          onChange={(e) => {
+                            const raw = Number(e.target.value);
+                            if (!Number.isFinite(raw)) return;
+                            const nextC = isF
+                              ? Math.round((((raw - 32) * 5) / 9) * 2) / 2
+                              : Math.round(raw * 2) / 2;
+                            onUpdateSettings({
+                              airQualityAlertLowTempThresholdC: nextC,
+                            });
+                          }}
+                        />
+                        <span className="air-alert-unit">
+                          °{settings.temperatureUnit}
+                        </span>
+                      </div>
+                      <div className="air-alert-presets">
+                        {(isF
+                          ? [
+                              { label: '57°F', tempC: 14 },
+                              { label: '61°F', tempC: 16 },
+                              { label: '64°F', tempC: 18 },
+                            ]
+                          : [
+                              { label: '14°C', tempC: 14 },
+                              { label: '16°C', tempC: 16 },
+                              { label: '18°C', tempC: 18 },
+                            ]
+                        ).map((preset) => (
+                          <button
+                            key={preset.tempC}
+                            type="button"
+                            disabled={!lowTempEnabled}
+                            className={`pill-btn ${
+                              Math.abs(lowTempC - preset.tempC) < 0.25
+                                ? 'active'
+                                : ''
+                            }`}
+                            onClick={() =>
+                              onUpdateSettings({
+                                airQualityAlertLowTempThresholdC: preset.tempC,
+                              })
+                            }
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="setting-field" style={{ marginTop: 14 }}>
+                    <label>Notification Cooldown</label>
+                    <div
+                      className="inline-input-row"
+                      style={{ flexWrap: 'wrap' }}
+                    >
+                      {[
+                        { mins: 15, label: '15m' },
+                        { mins: 30, label: '30m' },
+                        { mins: 60, label: '60m' },
+                        { mins: 120, label: '2h' },
+                        { mins: 240, label: '4h' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.mins}
+                          type="button"
+                          className={`pill-btn ${
+                            cooldownMins === opt.mins ? 'active' : ''
+                          }`}
+                          onClick={() =>
+                            onUpdateSettings({
+                              airQualityAlertCooldownMinutes: opt.mins,
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <small className="field-hint">
+                      Only indoor modules (Base Station, Indoor Module, Healthy
+                      Home Coach) are monitored. Repeat alerts per room and
+                      condition respect this cooldown.
+                    </small>
+                  </div>
+                </>
+              );
+            })()}
+          </>
+        )}
       </div>
 
       {/* 4. Appearance, Themes & Styles */}
