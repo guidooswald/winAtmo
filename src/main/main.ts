@@ -1943,26 +1943,70 @@ const activeNotifications = new Map<
 >();
 let lastNotificationTarget: NotificationClickTarget | null = null;
 let notificationSeq = 0;
-let lastNotificationActivationAt = 0;
+let pendingFallbackActivationTimer: NodeJS.Timeout | null = null;
+let lastNotificationActivation: {
+  at: number;
+  signature: string;
+  exact: boolean;
+} = {
+  at: 0,
+  signature: '',
+  exact: false,
+};
+
+/** Returns a stable signature string identifying a notification's focus and highlight targets. */
+function getNotificationTargetSignature(
+  target: NotificationClickTarget | null
+): string {
+  if (!target) return 'none';
+  return JSON.stringify({
+    focusModuleId: target.focusModuleId || null,
+    focusMetric: target.focusMetric || null,
+    highlights: Array.isArray(target.highlights)
+      ? target.highlights.map((h) => `${h.moduleId}::${h.metric}`)
+      : [],
+  });
+}
 
 /** Opens the main window on the Sensors tab and highlights the notification's target metric(s). */
 function activateNotificationTarget(
   target: NotificationClickTarget | null,
-  source: string
+  source: string,
+  exact = true
 ): void {
+  if (exact && pendingFallbackActivationTimer) {
+    clearTimeout(pendingFallbackActivationTimer);
+    pendingFallbackActivationTimer = null;
+  }
+
   const now = Date.now();
-  if (now - lastNotificationActivationAt < 400) {
+  const signature = getNotificationTargetSignature(target);
+
+  if (!exact && now - lastNotificationActivation.at < 400) {
     return;
   }
-  lastNotificationActivationAt = now;
+  if (
+    exact &&
+    lastNotificationActivation.exact &&
+    lastNotificationActivation.signature === signature &&
+    now - lastNotificationActivation.at < 400
+  ) {
+    return;
+  }
+
+  lastNotificationActivation = { at: now, signature, exact };
+
+  const targetSummary = target?.highlights?.length
+    ? target.highlights.map((h) => `${h.moduleId} (${h.metric})`).join(', ')
+    : target?.focusModuleId
+      ? `${target.focusModuleId} (${target.focusMetric || 'dashboard'})`
+      : 'Sensors overview';
 
   debugLogger?.log(
     'info',
     'AirQualityAlert',
     `Windows notification clicked (${source})`,
-    target?.focusModuleId
-      ? `${target.focusModuleId} (${target.focusMetric || 'dashboard'})`
-      : 'Sensors overview'
+    targetSummary
   );
 
   showMainWindow(target?.focusModuleId, target?.focusMetric, {
@@ -2011,7 +2055,7 @@ function showWindowsNotification(payload: {
     lastNotificationTarget = target;
 
     notification.on('click', () => {
-      activateNotificationTarget(target, 'instance-click');
+      activateNotificationTarget(target, 'instance-click', true);
     });
     notification.on('failed', (_event, error) => {
       activeNotifications.delete(id);
@@ -3534,7 +3578,8 @@ app.whenReady().then(async () => {
     typeof Notification.handleActivation === 'function'
   ) {
     Notification.handleActivation((details) => {
-      const argsStr = typeof details?.arguments === 'string' ? details.arguments : '';
+      const argsStr =
+        typeof details?.arguments === 'string' ? details.arguments : '';
       let matchedTarget: NotificationClickTarget | null = null;
       if (argsStr) {
         for (const [id, entry] of activeNotifications.entries()) {
@@ -3544,10 +3589,32 @@ app.whenReady().then(async () => {
           }
         }
       }
-      activateNotificationTarget(
-        matchedTarget || lastNotificationTarget,
-        `handleActivation:${details?.type || 'unknown'}`
-      );
+
+      if (matchedTarget) {
+        if (pendingFallbackActivationTimer) {
+          clearTimeout(pendingFallbackActivationTimer);
+          pendingFallbackActivationTimer = null;
+        }
+        activateNotificationTarget(
+          matchedTarget,
+          `handleActivation:${details?.type || 'unknown'}:matched`,
+          true
+        );
+        return;
+      }
+
+      if (pendingFallbackActivationTimer) {
+        clearTimeout(pendingFallbackActivationTimer);
+      }
+      const fallbackSource = `handleActivation:${details?.type || 'unknown'}:fallback`;
+      pendingFallbackActivationTimer = setTimeout(() => {
+        pendingFallbackActivationTimer = null;
+        activateNotificationTarget(
+          lastNotificationTarget,
+          fallbackSource,
+          false
+        );
+      }, 120);
     });
   }
 
@@ -3687,6 +3754,10 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (pendingFallbackActivationTimer) {
+    clearTimeout(pendingFallbackActivationTimer);
+    pendingFallbackActivationTimer = null;
+  }
   if (refreshDelayTimer) {
     clearTimeout(refreshDelayTimer);
     refreshDelayTimer = null;

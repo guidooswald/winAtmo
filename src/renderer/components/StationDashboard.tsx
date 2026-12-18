@@ -210,6 +210,8 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
     stationId: string;
     moduleId: string;
   } | null>(null);
+  const onClearHighlightRef = useRef(onClearHighlight);
+  onClearHighlightRef.current = onClearHighlight;
   const [versionInfo, setVersionInfo] = useState<{
     version: string;
     build: number;
@@ -285,7 +287,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
     const clearTimer = window.setTimeout(() => {
       setActiveHighlightKeys(new Set());
       setActiveHighlightModules(new Set());
-      onClearHighlight?.();
+      onClearHighlightRef.current?.();
     }, 3600);
 
     return () => {
@@ -293,7 +295,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
       if (rafId) window.cancelAnimationFrame(rafId);
       window.clearTimeout(clearTimer);
     };
-  }, [highlightFocus, onClearHighlight]);
+  }, [highlightFocus]);
 
   const stationCoordSignature = useMemo(
     () =>

@@ -583,6 +583,9 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
   const [navIconsOnly, setNavIconsOnly] = useState(false);
   const navIconsOnlyRef = useRef(false);
   navIconsOnlyRef.current = navIconsOnly;
+  const handleClearDashboardHighlight = useCallback(() => {
+    setDashboardHighlight(null);
+  }, [setDashboardHighlight]);
   const fullNavWidthRef = useRef<number>(0);
   const headerRef = useRef<HTMLElement | null>(null);
   const brandRef = useRef<HTMLDivElement | null>(null);
@@ -1291,7 +1294,7 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
                 highlightFocus={dashboardHighlight}
-                onClearHighlight={() => setDashboardHighlight(null)}
+                onClearHighlight={handleClearDashboardHighlight}
                 onOpenInChart={(moduleId: string, metric: MetricType) => {
                   setChartFocus({ moduleId, metric });
                   setActiveTab('charts');
