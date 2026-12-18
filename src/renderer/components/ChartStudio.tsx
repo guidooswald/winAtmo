@@ -33,9 +33,11 @@ import {
   WeatherStation,
 } from '../types';
 import {
+  CO2_THRESHOLDS,
   convertMetricValue,
   formatMetricValue,
   getMetricUnit,
+  HUMIDITY_THRESHOLDS,
   METRIC_METADATA,
   SERIES_PALETTE,
 } from '../utils/metrics';
@@ -118,6 +120,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
   const [smoothMovingAvg, setSmoothMovingAvg] = useState<boolean>(false);
   const [showAvgLines, setShowAvgLines] = useState<boolean>(true);
   const [showExtremaMarkers, setShowExtremaMarkers] = useState<boolean>(true);
+  const [showHealthyLines, setShowHealthyLines] = useState<boolean>(true);
 
   const [customStartDate, setCustomStartDate] = useState<string>(() => {
     const d = new Date(Date.now() - 14 * 86400 * 1000);
@@ -806,18 +809,23 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
       if (min === Infinity) {
         min = 0;
         max = 100;
-      } else if (min === max) {
-        min -= 1;
-        max += 1;
       } else {
-        const pad = (max - min) * 0.1;
-        min = m === 'rain' || m === 'sum_rain' ? 0 : min - pad;
-        max = max + pad;
+        if (min === max) {
+          min -= 1;
+          max += 1;
+        } else {
+          const pad = (max - min) * 0.1;
+          min = m === 'rain' || m === 'sum_rain' ? 0 : min - pad;
+          max = max + pad;
+        }
+        const adjusted = applyHealthyDomainBounds(m, min, max, showHealthyLines);
+        min = adjusted.min;
+        max = adjusted.max;
       }
       map.set(m, { min, max });
     }
     return map;
-  }, [distinctMetrics, processedSeries]);
+  }, [distinctMetrics, processedSeries, showHealthyLines]);
 
   // SVG dimensions
   const svgWidth = 980;
@@ -1060,6 +1068,13 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
               title="Highlight Min & Max points on chart"
             >
               Min/Max Pins
+            </button>
+            <button
+              className={`pill-btn ${showHealthyLines ? 'active' : ''}`}
+              onClick={() => setShowHealthyLines(!showHealthyLines)}
+              title={`Show healthy range helper lines for Humidity (${HUMIDITY_THRESHOLDS.healthyMin}–${HUMIDITY_THRESHOLDS.healthyMax}%) and CO₂ (<${CO2_THRESHOLDS.healthyMax} / ${CO2_THRESHOLDS.goodMax} / ${CO2_THRESHOLDS.moderateMax} ppm)`}
+            >
+              Healthy Lines
             </button>
           </div>
 
@@ -1368,6 +1383,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                       curveStyle,
                       showAvgLines,
                       showExtremaMarkers,
+                      showHealthyLines,
                       settings,
                     })
                   : renderStackedChart({
@@ -1380,6 +1396,7 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
                       curveStyle,
                       showAvgLines,
                       showExtremaMarkers,
+                      showHealthyLines,
                       settings,
                     })}
 
@@ -1584,6 +1601,75 @@ export const ChartStudio: React.FC<ChartStudioProps> = ({
   );
 };
 
+/** Descriptor for a horizontal threshold reference line rendered inside a chart region. */
+interface ChartReferenceLine {
+  id: string;
+  y: number;
+  label: string;
+  color: string;
+  dashArray?: string;
+  className?: string;
+}
+
+/** Expands Y-axis bounds minimally so relevant healthy thresholds stay visible when enabled. */
+function applyHealthyDomainBounds(
+  metric: MetricType,
+  min: number,
+  max: number,
+  showHealthyLines: boolean
+): { min: number; max: number } {
+  let nextMin = min;
+  let nextMax = max;
+
+  if (metric === 'humidity') {
+    if (showHealthyLines) {
+      if (
+        nextMin <= HUMIDITY_THRESHOLDS.healthyMax + 5 &&
+        nextMax >= HUMIDITY_THRESHOLDS.healthyMin - 5
+      ) {
+        nextMin = Math.min(nextMin, HUMIDITY_THRESHOLDS.healthyMin - 3);
+        nextMax = Math.max(nextMax, HUMIDITY_THRESHOLDS.healthyMax + 3);
+      } else if (nextMax < HUMIDITY_THRESHOLDS.healthyMin - 5) {
+        nextMax = Math.max(nextMax, HUMIDITY_THRESHOLDS.healthyMin + 3);
+      } else if (nextMin > HUMIDITY_THRESHOLDS.healthyMax + 5) {
+        nextMin = Math.min(nextMin, HUMIDITY_THRESHOLDS.healthyMax - 3);
+      }
+    }
+    nextMin = Math.max(0, nextMin);
+    nextMax = Math.min(100, nextMax);
+    if (nextMax <= nextMin) {
+      nextMin = Math.max(0, nextMin - 2);
+      nextMax = Math.min(100, nextMax + 2);
+    }
+    return { min: nextMin, max: nextMax };
+  }
+
+  if (metric === 'co2') {
+    nextMin = Math.max(0, nextMin);
+    if (showHealthyLines) {
+      if (nextMax < CO2_THRESHOLDS.healthyMax + 60) {
+        nextMax = Math.max(nextMax, CO2_THRESHOLDS.healthyMax + 60);
+      }
+      if (
+        nextMin > CO2_THRESHOLDS.healthyMax &&
+        nextMin <= CO2_THRESHOLDS.goodMax + 100
+      ) {
+        nextMin = Math.min(nextMin, CO2_THRESHOLDS.healthyMax - 50);
+      }
+      if (nextMax >= 1050 && nextMax < CO2_THRESHOLDS.goodMax + 50) {
+        nextMax = CO2_THRESHOLDS.goodMax + 50;
+      }
+      if (nextMax >= 1480 && nextMax < CO2_THRESHOLDS.moderateMax + 50) {
+        nextMax = CO2_THRESHOLDS.moderateMax + 50;
+      }
+    }
+    nextMin = Math.max(0, nextMin);
+    return { min: nextMin, max: nextMax };
+  }
+
+  return { min: nextMin, max: nextMax };
+}
+
 /** Returns the numeric threshold and display label for the 0°C freezing reference line in the active unit. */
 function getFreezingMarkerInfo(settings: UserSettings): {
   value: number;
@@ -1594,57 +1680,236 @@ function getFreezingMarkerInfo(settings: UserSettings): {
     : { value: 0, label: '0°C' };
 }
 
-/** Renders a horizontal dashed 0°C reference line and inline pill label inside a plot region. */
-function renderZeroDegreeMarker(params: {
-  y: number;
+/** Builds visible healthy threshold reference lines for Humidity or CO₂ inside a plot domain. */
+function buildHealthyReferenceLines(
+  metric: MetricType,
+  domain: { min: number; max: number },
+  topY: number,
+  height: number
+): ChartReferenceLine[] {
+  const span = domain.max - domain.min;
+  if (span <= 0) return [];
+
+  const toY = (val: number) =>
+    topY + (1 - (val - domain.min) / span) * height;
+
+  const candidates: Array<{
+    id: string;
+    value: number;
+    label: string;
+    color: string;
+    dashArray?: string;
+  }> =
+    metric === 'humidity'
+      ? [
+          {
+            id: 'hum-60',
+            value: HUMIDITY_THRESHOLDS.healthyMax,
+            label: `${HUMIDITY_THRESHOLDS.healthyMax}% Healthy`,
+            color: 'var(--chart-healthy-good)',
+            dashArray: '5 4',
+          },
+          {
+            id: 'hum-40',
+            value: HUMIDITY_THRESHOLDS.healthyMin,
+            label: `${HUMIDITY_THRESHOLDS.healthyMin}% Healthy`,
+            color: 'var(--chart-healthy-good)',
+            dashArray: '5 4',
+          },
+        ]
+      : metric === 'co2'
+        ? [
+            {
+              id: 'co2-800',
+              value: CO2_THRESHOLDS.healthyMax,
+              label: `${CO2_THRESHOLDS.healthyMax} ppm Healthy`,
+              color: 'var(--chart-healthy-good)',
+              dashArray: '5 4',
+            },
+            {
+              id: 'co2-1150',
+              value: CO2_THRESHOLDS.goodMax,
+              label: `${CO2_THRESHOLDS.goodMax} ppm Ventilate`,
+              color: 'var(--chart-healthy-warn)',
+              dashArray: '5 4',
+            },
+            {
+              id: 'co2-1600',
+              value: CO2_THRESHOLDS.moderateMax,
+              label: `${CO2_THRESHOLDS.moderateMax} ppm High`,
+              color: 'var(--chart-healthy-high)',
+              dashArray: '5 4',
+            },
+          ]
+        : [];
+
+  return candidates
+    .filter((c) => c.value >= domain.min && c.value <= domain.max)
+    .map((c) => ({
+      id: c.id,
+      y: toY(c.value),
+      label: c.label,
+      color: c.color,
+      dashArray: c.dashArray,
+      className: 'chart-healthy-marker',
+    }));
+}
+
+/** Renders a subtle translucent band highlighting the healthy Humidity (40–60%) or CO₂ (<800 ppm) range. */
+function renderHealthyZoneBand(params: {
+  metric: MetricType;
+  domain: { min: number; max: number };
+  padLeft: number;
+  topY: number;
+  plotWidth: number;
+  height: number;
+  inset?: number;
+}) {
+  const { metric, domain, padLeft, topY, plotWidth, height, inset = 0 } = params;
+  const span = domain.max - domain.min;
+  if (span <= 0) return null;
+
+  let bandMin: number | null = null;
+  let bandMax: number | null = null;
+
+  if (metric === 'humidity') {
+    if (
+      domain.max >= HUMIDITY_THRESHOLDS.healthyMin &&
+      domain.min <= HUMIDITY_THRESHOLDS.healthyMax
+    ) {
+      bandMin = Math.max(domain.min, HUMIDITY_THRESHOLDS.healthyMin);
+      bandMax = Math.min(domain.max, HUMIDITY_THRESHOLDS.healthyMax);
+    }
+  } else if (metric === 'co2') {
+    if (domain.min < CO2_THRESHOLDS.healthyMax) {
+      bandMin = domain.min;
+      bandMax = Math.min(domain.max, CO2_THRESHOLDS.healthyMax);
+    }
+  }
+
+  if (bandMin === null || bandMax === null || bandMax <= bandMin) {
+    return null;
+  }
+
+  const toY = (val: number) =>
+    topY + (1 - (val - domain.min) / span) * height;
+  const rawYTop = toY(bandMax);
+  const rawYBot = toY(bandMin);
+  const yTop = Math.max(topY + inset, rawYTop);
+  const yBot = Math.min(topY + height - inset, rawYBot);
+  const rectHeight = Math.max(0, yBot - yTop);
+  if (rectHeight <= 0.5) return null;
+
+  return (
+    <rect
+      x={padLeft + inset}
+      y={yTop}
+      width={Math.max(0, plotWidth - inset * 2)}
+      height={rectHeight}
+      fill="var(--chart-healthy-band)"
+      className="chart-healthy-band"
+    />
+  );
+}
+
+/** Renders horizontal dashed reference lines and collision-free inline pill labels inside a plot region. */
+function renderReferenceMarkers(params: {
+  markers: ChartReferenceLine[];
   minY: number;
   maxY: number;
   padLeft: number;
   plotWidth: number;
-  label: string;
 }) {
-  const { y, minY, maxY, padLeft, plotWidth, label } = params;
-  const badgeWidth = Math.max(36, Math.round(label.length * 6.5 + 12));
+  const { markers, minY, maxY, padLeft, plotWidth } = params;
+  if (markers.length === 0) return null;
+
   const badgeHeight = 16;
-  const badgeX = padLeft + plotWidth - badgeWidth - 6;
-  const badgeY = Math.max(
-    minY + 2,
-    Math.min(maxY - badgeHeight - 2, y - badgeHeight / 2)
-  );
+  const sorted = [...markers].sort((a, b) => a.y - b.y);
+  const placedPills: Array<{
+    marker: ChartReferenceLine;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }> = [];
+
+  for (const marker of sorted) {
+    const badgeWidth = Math.max(36, Math.round(marker.label.length * 6.3 + 12));
+    const badgeY = Math.max(
+      minY + 2,
+      Math.min(maxY - badgeHeight - 2, marker.y - badgeHeight / 2)
+    );
+    let badgeX = padLeft + plotWidth - badgeWidth - 6;
+
+    for (let guard = 0; guard < placedPills.length + 1; guard++) {
+      const colliding = placedPills.find(
+        (p) =>
+          Math.abs(p.y - badgeY) < badgeHeight + 2 &&
+          badgeX < p.x + p.width + 6 &&
+          badgeX + badgeWidth > p.x - 6
+      );
+      if (!colliding) break;
+      const shiftedX = colliding.x - badgeWidth - 6;
+      if (shiftedX < padLeft + 6) {
+        badgeX = padLeft + 6;
+        break;
+      }
+      badgeX = shiftedX;
+    }
+
+    placedPills.push({
+      marker,
+      x: badgeX,
+      y: badgeY,
+      width: badgeWidth,
+      height: badgeHeight,
+    });
+  }
 
   return (
-    <g className="chart-freezing-marker">
-      <line
-        x1={padLeft}
-        y1={y}
-        x2={padLeft + plotWidth}
-        y2={y}
-        stroke="var(--accent-sky)"
-        strokeOpacity="0.85"
-        strokeWidth="1.4"
-        strokeDasharray="6 4"
-      />
-      <rect
-        x={badgeX}
-        y={badgeY}
-        width={badgeWidth}
-        height={badgeHeight}
-        rx="4"
-        fill="var(--bg-card)"
-        fillOpacity="0.92"
-        stroke="var(--accent-sky)"
-        strokeWidth="1"
-      />
-      <text
-        x={badgeX + badgeWidth / 2}
-        y={badgeY + badgeHeight / 2 + 3.5}
-        textAnchor="middle"
-        fill="var(--accent-sky)"
-        fontSize="10.5"
-        fontWeight="700"
-      >
-        {label}
-      </text>
+    <g className="chart-reference-markers">
+      {sorted.map((marker) => (
+        <line
+          key={`line-${marker.id}`}
+          className={marker.className || 'chart-reference-marker'}
+          x1={padLeft}
+          y1={marker.y}
+          x2={padLeft + plotWidth}
+          y2={marker.y}
+          stroke={marker.color}
+          strokeOpacity="0.85"
+          strokeWidth="1.4"
+          strokeDasharray={marker.dashArray || '6 4'}
+        />
+      ))}
+      {placedPills.map(({ marker, x, y, width, height }) => (
+        <g
+          key={`pill-${marker.id}`}
+          className={marker.className || 'chart-reference-marker'}
+        >
+          <rect
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            rx="4"
+            fill="var(--bg-card)"
+            fillOpacity="0.92"
+            stroke={marker.color}
+            strokeWidth="1"
+          />
+          <text
+            x={x + width / 2}
+            y={y + height / 2 + 3.5}
+            textAnchor="middle"
+            fill={marker.color}
+            fontSize="10.5"
+            fontWeight="700"
+          >
+            {marker.label}
+          </text>
+        </g>
+      ))}
     </g>
   );
 }
@@ -1676,6 +1941,7 @@ function renderOverlayChart(params: {
   curveStyle: ChartCurveStyle;
   showAvgLines: boolean;
   showExtremaMarkers: boolean;
+  showHealthyLines: boolean;
   settings: UserSettings;
 }) {
   const {
@@ -1690,6 +1956,7 @@ function renderOverlayChart(params: {
     curveStyle,
     showAvgLines,
     showExtremaMarkers,
+    showHealthyLines,
     settings,
   } = params;
 
@@ -1715,6 +1982,36 @@ function renderOverlayChart(params: {
         (1 - (freezing.value - tempDomain.min) / (tempDomain.max - tempDomain.min)) *
           plotHeight
       : null;
+
+  const referenceMarkers: ChartReferenceLine[] = [];
+  if (freezingY !== null) {
+    referenceMarkers.push({
+      id: 'temp-freezing',
+      y: freezingY,
+      label: freezing.label,
+      color: 'var(--accent-sky)',
+      dashArray: '6 4',
+      className: 'chart-freezing-marker',
+    });
+  }
+  if (showHealthyLines) {
+    const humDom = distinctMetrics.includes('humidity')
+      ? metricDomains.get('humidity')
+      : undefined;
+    if (humDom) {
+      referenceMarkers.push(
+        ...buildHealthyReferenceLines('humidity', humDom, padTop, plotHeight)
+      );
+    }
+    const co2Dom = distinctMetrics.includes('co2')
+      ? metricDomains.get('co2')
+      : undefined;
+    if (co2Dom) {
+      referenceMarkers.push(
+        ...buildHealthyReferenceLines('co2', co2Dom, padTop, plotHeight)
+      );
+    }
+  }
 
   return (
     <g>
@@ -1769,6 +2066,19 @@ function renderOverlayChart(params: {
           </g>
         );
       })}
+
+      {/* Healthy Zone Band behind curves when viewing Humidity or CO₂ */}
+      {showHealthyLines &&
+        distinctMetrics.length === 1 &&
+        (primaryMetric === 'humidity' || primaryMetric === 'co2') &&
+        renderHealthyZoneBand({
+          metric: primaryMetric,
+          domain: primaryDomain,
+          padLeft,
+          topY: padTop,
+          plotWidth,
+          height: plotHeight,
+        })}
 
       {/* Curves */}
       {processedSeries.map((s, sIdx) => {
@@ -1868,16 +2178,14 @@ function renderOverlayChart(params: {
         );
       })}
 
-      {/* 0°C Freezing Point Reference Line */}
-      {freezingY !== null &&
-        renderZeroDegreeMarker({
-          y: freezingY,
-          minY: padTop,
-          maxY: padTop + plotHeight,
-          padLeft,
-          plotWidth,
-          label: freezing.label,
-        })}
+      {/* Reference & Healthy Helper Lines */}
+      {renderReferenceMarkers({
+        markers: referenceMarkers,
+        minY: padTop,
+        maxY: padTop + plotHeight,
+        padLeft,
+        plotWidth,
+      })}
     </g>
   );
 }
@@ -1907,6 +2215,7 @@ function renderStackedChart(params: {
   curveStyle: ChartCurveStyle;
   showAvgLines: boolean;
   showExtremaMarkers: boolean;
+  showHealthyLines: boolean;
   settings: UserSettings;
 }) {
   const {
@@ -1918,6 +2227,7 @@ function renderStackedChart(params: {
     plotHeight,
     curveStyle,
     showAvgLines,
+    showHealthyLines,
     settings,
   } = params;
 
@@ -1935,16 +2245,29 @@ function renderStackedChart(params: {
 
         let min = s.stats.min;
         let max = s.stats.max;
-        if (min === max) {
-          min -= 1;
-          max += 1;
+        if (s.points.length === 0) {
+          min = 0;
+          max = 100;
         } else {
-          const pad = (max - min) * 0.12;
-          min =
-            s.curve.metric === 'rain' || s.curve.metric === 'sum_rain'
-              ? 0
-              : min - pad;
-          max += pad;
+          if (min === max) {
+            min -= 1;
+            max += 1;
+          } else {
+            const pad = (max - min) * 0.12;
+            min =
+              s.curve.metric === 'rain' || s.curve.metric === 'sum_rain'
+                ? 0
+                : min - pad;
+            max += pad;
+          }
+          const adjusted = applyHealthyDomainBounds(
+            s.curve.metric,
+            min,
+            max,
+            showHealthyLines
+          );
+          min = adjusted.min;
+          max = adjusted.max;
         }
         const valSpan = Math.max(0.0001, max - min);
 
@@ -1958,6 +2281,37 @@ function renderStackedChart(params: {
           y: toY(p.value),
         }));
 
+        const panelMarkers: ChartReferenceLine[] = [];
+        if (
+          s.curve.metric === 'temperature' &&
+          s.points.length > 0 &&
+          freezing.value >= min &&
+          freezing.value <= max
+        ) {
+          panelMarkers.push({
+            id: `${s.curve.id}-freezing`,
+            y: toY(freezing.value),
+            label: freezing.label,
+            color: 'var(--accent-sky)',
+            dashArray: '6 4',
+            className: 'chart-freezing-marker',
+          });
+        }
+        if (
+          showHealthyLines &&
+          s.points.length > 0 &&
+          (s.curve.metric === 'humidity' || s.curve.metric === 'co2')
+        ) {
+          panelMarkers.push(
+            ...buildHealthyReferenceLines(
+              s.curve.metric,
+              { min, max },
+              subTop,
+              subHeight
+            )
+          );
+        }
+
         return (
           <g key={s.curve.id}>
             <rect
@@ -1969,6 +2323,18 @@ function renderStackedChart(params: {
               stroke="var(--chart-grid)"
               rx="6"
             />
+            {showHealthyLines &&
+              s.points.length > 0 &&
+              (s.curve.metric === 'humidity' || s.curve.metric === 'co2') &&
+              renderHealthyZoneBand({
+                metric: s.curve.metric,
+                domain: { min, max },
+                padLeft,
+                topY: subTop,
+                plotWidth,
+                height: subHeight,
+                inset: 1,
+              })}
             <text
               x={padLeft + 10}
               y={subTop + 16}
@@ -2027,18 +2393,13 @@ function renderStackedChart(params: {
               </>
             )}
 
-            {s.curve.metric === 'temperature' &&
-              s.points.length > 0 &&
-              freezing.value >= min &&
-              freezing.value <= max &&
-              renderZeroDegreeMarker({
-                y: toY(freezing.value),
-                minY: subTop,
-                maxY: subBottom,
-                padLeft,
-                plotWidth,
-                label: freezing.label,
-              })}
+            {renderReferenceMarkers({
+              markers: panelMarkers,
+              minY: subTop,
+              maxY: subBottom,
+              padLeft,
+              plotWidth,
+            })}
           </g>
         );
       })}

@@ -286,6 +286,21 @@ export function extractLiveMetricValue(
   }
 }
 
+/** Shared threshold boundaries for humidity comfort & health tiers (% RH). */
+export const HUMIDITY_THRESHOLDS = {
+  veryDryMax: 30,
+  healthyMin: 40,
+  healthyMax: 60,
+  humidMax: 70,
+} as const;
+
+/** Shared threshold boundaries for indoor CO2 quality tiers (ppm). */
+export const CO2_THRESHOLDS = {
+  healthyMax: 800,
+  goodMax: 1150,
+  moderateMax: 1600,
+} as const;
+
 /** Qualitative indoor CO2 concentration tier. */
 export type Co2Level = 'unknown' | 'excellent' | 'good' | 'moderate' | 'high';
 
@@ -309,7 +324,7 @@ export function getCo2QualityBadge(co2?: number): {
       bg: 'rgba(148,163,184,0.15)',
     };
   }
-  if (co2 < 800) {
+  if (co2 < CO2_THRESHOLDS.healthyMax) {
     return {
       level: 'excellent',
       label: 'Excellent',
@@ -317,7 +332,7 @@ export function getCo2QualityBadge(co2?: number): {
       bg: 'rgba(16,185,129,0.16)',
     };
   }
-  if (co2 < 1150) {
+  if (co2 < CO2_THRESHOLDS.goodMax) {
     return {
       level: 'good',
       label: 'Good',
@@ -325,7 +340,7 @@ export function getCo2QualityBadge(co2?: number): {
       bg: 'rgba(132,204,22,0.16)',
     };
   }
-  if (co2 < 1600) {
+  if (co2 < CO2_THRESHOLDS.moderateMax) {
     return {
       level: 'moderate',
       label: 'Ventilate',
@@ -336,6 +351,75 @@ export function getCo2QualityBadge(co2?: number): {
   return {
     level: 'high',
     label: 'High CO₂',
+    color: '#f43f5e',
+    bg: 'rgba(244,63,94,0.2)',
+  };
+}
+
+/** Qualitative relative humidity comfort and health tier. */
+export type HumidityLevel =
+  | 'unknown'
+  | 'very-dry'
+  | 'dry'
+  | 'healthy'
+  | 'humid'
+  | 'very-humid';
+
+/**
+ * Classifies a relative humidity reading (%) into a health/comfort tier with label and colors.
+ *
+ * @param humidity - Relative humidity percentage (`0-100`).
+ * @returns Tier classification, label, and foreground/background badge colors.
+ */
+export function getHumidityQualityBadge(humidity?: number): {
+  level: HumidityLevel;
+  label: string;
+  color: string;
+  bg: string;
+} {
+  if (humidity === undefined || Number.isNaN(humidity)) {
+    return {
+      level: 'unknown',
+      label: 'N/A',
+      color: '#94a3b8',
+      bg: 'rgba(148,163,184,0.15)',
+    };
+  }
+  if (humidity < HUMIDITY_THRESHOLDS.veryDryMax) {
+    return {
+      level: 'very-dry',
+      label: 'Very Dry',
+      color: '#f43f5e',
+      bg: 'rgba(244,63,94,0.2)',
+    };
+  }
+  if (humidity < HUMIDITY_THRESHOLDS.healthyMin) {
+    return {
+      level: 'dry',
+      label: 'Dry',
+      color: '#f59e0b',
+      bg: 'rgba(245,158,11,0.18)',
+    };
+  }
+  if (humidity <= HUMIDITY_THRESHOLDS.healthyMax) {
+    return {
+      level: 'healthy',
+      label: 'Healthy',
+      color: '#10b981',
+      bg: 'rgba(16,185,129,0.16)',
+    };
+  }
+  if (humidity <= HUMIDITY_THRESHOLDS.humidMax) {
+    return {
+      level: 'humid',
+      label: 'Humid',
+      color: '#f59e0b',
+      bg: 'rgba(245,158,11,0.18)',
+    };
+  }
+  return {
+    level: 'very-humid',
+    label: 'Very Humid',
     color: '#f43f5e',
     bg: 'rgba(244,63,94,0.2)',
   };

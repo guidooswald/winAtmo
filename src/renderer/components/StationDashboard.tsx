@@ -49,9 +49,11 @@ import {
   formatMetricValue,
   getCo2QualityBadge,
   getCompassDirection,
+  getHumidityQualityBadge,
   getModuleTypeLabel,
   getRfQualityLabel,
   getWifiQualityLabel,
+  HUMIDITY_THRESHOLDS,
   METRIC_METADATA,
   SERIES_PALETTE,
 } from '../utils/metrics';
@@ -885,6 +887,10 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                             metric === 'co2' && liveVal !== undefined
                               ? getCo2QualityBadge(liveVal)
                               : null;
+                          const humidityLevel =
+                            metric === 'humidity' && liveVal !== undefined
+                              ? getHumidityQualityBadge(liveVal)
+                              : null;
 
                           return (
                             <div
@@ -892,19 +898,23 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                               className={
                                 co2Level
                                   ? `metric-row-item co2-metric-row co2-level-${co2Level.level}`
-                                  : 'metric-row-item'
+                                  : humidityLevel
+                                    ? `metric-row-item humidity-metric-row humidity-level-${humidityLevel.level}`
+                                    : 'metric-row-item'
                               }
                               title={
                                 co2Level
                                   ? `CO₂: ${formatMetricValue(liveVal, 'co2', settings)} (${co2Level.label})`
-                                  : undefined
+                                  : humidityLevel
+                                    ? `Humidity: ${formatMetricValue(liveVal, 'humidity', settings)} (${humidityLevel.label} • Healthy: ${HUMIDITY_THRESHOLDS.healthyMin}–${HUMIDITY_THRESHOLDS.healthyMax}%)`
+                                    : undefined
                               }
                             >
                               <div className="metric-row-left">
                                 <span
                                   className="metric-icon-box"
                                   style={
-                                    co2Level
+                                    co2Level || humidityLevel
                                       ? undefined
                                       : {
                                           color:
@@ -933,6 +943,11 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                                         metric}
                                     </span>
                                   </div>
+                                  {metric === 'humidity' && humidityLevel && (
+                                    <div className="metric-row-sub humidity-level-sub">
+                                      {humidityLevel.label}
+                                    </div>
+                                  )}
                                   {metric === 'temperature' && d && (
                                     <div className="metric-row-sub">
                                       {d.min_temp !== undefined &&

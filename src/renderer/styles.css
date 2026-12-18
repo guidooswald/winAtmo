@@ -6563,6 +6563,103 @@ body {
 }
 
 /* ========================================================
+   HUMIDITY SENSOR LEVEL COLORIZATION (OVERVIEW) & CHART HEALTHY LINES
+   ======================================================== */
+:root {
+  --chart-healthy-good: #10b981;
+  --chart-healthy-band: rgba(16, 185, 129, 0.08);
+  --chart-healthy-warn: #f59e0b;
+  --chart-healthy-high: #f43f5e;
+}
+
+[data-theme-mode="light"] {
+  --chart-healthy-good: #059669;
+  --chart-healthy-band: rgba(5, 150, 105, 0.09);
+  --chart-healthy-warn: #d97706;
+  --chart-healthy-high: #e11d48;
+}
+
+.humidity-level-unknown {
+  --humidity-color: #94a3b8;
+  --humidity-bg: rgba(148, 163, 184, 0.15);
+  --humidity-border: rgba(148, 163, 184, 0.25);
+}
+
+.humidity-level-very-dry,
+.humidity-level-very-humid {
+  --humidity-color: #f43f5e;
+  --humidity-bg: rgba(244, 63, 94, 0.2);
+  --humidity-border: rgba(244, 63, 94, 0.48);
+}
+
+.humidity-level-dry,
+.humidity-level-humid {
+  --humidity-color: #f59e0b;
+  --humidity-bg: rgba(245, 158, 11, 0.18);
+  --humidity-border: rgba(245, 158, 11, 0.42);
+}
+
+.humidity-level-healthy {
+  --humidity-color: #10b981;
+  --humidity-bg: rgba(16, 185, 129, 0.16);
+  --humidity-border: rgba(16, 185, 129, 0.35);
+}
+
+[data-theme-mode="light"] .humidity-level-unknown {
+  --humidity-color: #64748b;
+  --humidity-bg: rgba(100, 116, 139, 0.12);
+  --humidity-border: rgba(100, 116, 139, 0.28);
+}
+
+[data-theme-mode="light"] .humidity-level-very-dry,
+[data-theme-mode="light"] .humidity-level-very-humid {
+  --humidity-color: #e11d48;
+  --humidity-bg: rgba(225, 29, 72, 0.14);
+  --humidity-border: rgba(225, 29, 72, 0.45);
+}
+
+[data-theme-mode="light"] .humidity-level-dry,
+[data-theme-mode="light"] .humidity-level-humid {
+  --humidity-color: #d97706;
+  --humidity-bg: rgba(217, 119, 6, 0.15);
+  --humidity-border: rgba(217, 119, 6, 0.42);
+}
+
+[data-theme-mode="light"] .humidity-level-healthy {
+  --humidity-color: #059669;
+  --humidity-bg: rgba(5, 150, 105, 0.13);
+  --humidity-border: rgba(5, 150, 105, 0.36);
+}
+
+.metric-row-item.humidity-metric-row {
+  border-color: var(--humidity-border);
+  border-left: 3px solid var(--humidity-color);
+}
+
+.metric-row-item.humidity-metric-row .metric-icon-box {
+  color: var(--humidity-color);
+  background-color: var(--humidity-bg);
+}
+
+.metric-row-item.humidity-metric-row .metric-primary-val {
+  color: var(--humidity-color);
+}
+
+.metric-row-item.humidity-metric-row .humidity-level-sub {
+  color: var(--humidity-color);
+  font-weight: 500;
+  opacity: 0.92;
+}
+
+.chart-healthy-band {
+  pointer-events: none;
+}
+
+.chart-reference-marker {
+  pointer-events: none;
+}
+
+/* ========================================================
    SETTINGS CUSTOM THEMES & LAUNCH BUTTON
    ======================================================== */
 .settings-appearance-header-actions {
