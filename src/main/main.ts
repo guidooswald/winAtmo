@@ -117,7 +117,9 @@ import {
 
 app.setName('winAtmo');
 app.name = 'winAtmo';
-app.setAppUserModelId('guidooswald.winAtmo');
+if (process.platform === 'win32' && !process.windowsStore) {
+  app.setAppUserModelId('guidooswald.winAtmo');
+}
 
 let mainWindow: BrowserWindow | null = null;
 let widgetWindow: BrowserWindow | null = null;
@@ -433,6 +435,33 @@ function escapeCsvCell(raw: string): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
+function bringWindowToFront(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  const wasVisible = win.isVisible();
+  if (win.isMinimized()) {
+    win.restore();
+  }
+  if (!wasVisible && store?.getSettings().mainWindowBounds?.isMaximized) {
+    win.maximize();
+  }
+  win.show();
+  win.moveTop();
+  if (process.platform === 'win32') {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.focus();
+    if (typeof app.focus === 'function') {
+      app.focus({ steal: true });
+    }
+    setTimeout(() => {
+      if (!win.isDestroyed()) {
+        win.setAlwaysOnTop(false);
+      }
+    }, 150);
+  } else {
+    win.focus();
+  }
+}
+
 function showMainWindow(
   focusModuleId?: string,
   focusMetric?: string,
@@ -444,13 +473,7 @@ function showMainWindow(
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow(true);
   } else {
-    const wasVisible = mainWindow.isVisible();
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    if (!wasVisible && store?.getSettings().mainWindowBounds?.isMaximized) {
-      mainWindow.maximize();
-    }
-    mainWindow.show();
-    mainWindow.focus();
+    bringWindowToFront(mainWindow);
   }
 
   if (
@@ -884,16 +907,12 @@ function createMainWindow(shouldShow = true): void {
 
     mainWindow.once('ready-to-show', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
+      bringWindowToFront(mainWindow);
     });
 
     mainWindow.webContents.once('did-finish-load', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
+      bringWindowToFront(mainWindow);
     });
   }
 
@@ -1911,6 +1930,47 @@ function setupTokenAutoUpdate(): void {
   }, 3 * 60 * 1000);
 }
 
+interface NotificationClickTarget {
+  focusModuleId?: string;
+  focusMetric?: string;
+  highlights?: Array<{ moduleId: string; metric: string }>;
+}
+
+const MAX_RETAINED_NOTIFICATIONS = 25;
+const activeNotifications = new Map<
+  string,
+  { notification: Notification; target: NotificationClickTarget }
+>();
+let lastNotificationTarget: NotificationClickTarget | null = null;
+let notificationSeq = 0;
+let lastNotificationActivationAt = 0;
+
+/** Opens the main window on the Sensors tab and highlights the notification's target metric(s). */
+function activateNotificationTarget(
+  target: NotificationClickTarget | null,
+  source: string
+): void {
+  const now = Date.now();
+  if (now - lastNotificationActivationAt < 400) {
+    return;
+  }
+  lastNotificationActivationAt = now;
+
+  debugLogger?.log(
+    'info',
+    'AirQualityAlert',
+    `Windows notification clicked (${source})`,
+    target?.focusModuleId
+      ? `${target.focusModuleId} (${target.focusMetric || 'dashboard'})`
+      : 'Sensors overview'
+  );
+
+  showMainWindow(target?.focusModuleId, target?.focusMetric, {
+    targetTab: 'dashboard',
+    highlights: target?.highlights,
+  });
+}
+
 /** Displays a native Windows toast notification and focuses the relevant sensor if clicked. */
 function showWindowsNotification(payload: {
   title: string;
@@ -1926,17 +1986,42 @@ function showWindowsNotification(payload: {
         error: 'System notifications are not supported in this environment.',
       };
     }
+
+    const id = `winatmo-aq-${Date.now()}-${++notificationSeq}`;
+    const target: NotificationClickTarget = {
+      focusModuleId: payload.focusModuleId,
+      focusMetric: payload.focusMetric,
+      highlights: payload.highlights,
+    };
+
     const notification = new Notification({
+      id,
       title: payload.title,
       body: payload.body,
       icon: resolveAppIconPath('icon.png') || createTrayNativeImage(),
     });
+
+    activeNotifications.set(id, { notification, target });
+    if (activeNotifications.size > MAX_RETAINED_NOTIFICATIONS) {
+      const oldestKey = activeNotifications.keys().next().value;
+      if (oldestKey) {
+        activeNotifications.delete(oldestKey);
+      }
+    }
+    lastNotificationTarget = target;
+
     notification.on('click', () => {
-      showMainWindow(payload.focusModuleId, payload.focusMetric, {
-        targetTab: 'dashboard',
-        highlights: payload.highlights,
-      });
+      activateNotificationTarget(target, 'instance-click');
     });
+    notification.on('failed', (_event, error) => {
+      activeNotifications.delete(id);
+      debugLogger?.log(
+        'warn',
+        'AirQualityAlert',
+        `Windows notification failed: ${error}`
+      );
+    });
+
     notification.show();
     return { sent: true };
   } catch (err: any) {
@@ -3443,6 +3528,28 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers();
   await initTaskbarIconRenderer();
+
+  if (
+    process.platform === 'win32' &&
+    typeof Notification.handleActivation === 'function'
+  ) {
+    Notification.handleActivation((details) => {
+      const argsStr = typeof details?.arguments === 'string' ? details.arguments : '';
+      let matchedTarget: NotificationClickTarget | null = null;
+      if (argsStr) {
+        for (const [id, entry] of activeNotifications.entries()) {
+          if (argsStr === id || argsStr.includes(id)) {
+            matchedTarget = entry.target;
+            break;
+          }
+        }
+      }
+      activateNotificationTarget(
+        matchedTarget || lastNotificationTarget,
+        `handleActivation:${details?.type || 'unknown'}`
+      );
+    });
+  }
 
   // Create System Tray
   tray = new Tray(createTrayNativeImage());
