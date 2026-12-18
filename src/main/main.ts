@@ -433,7 +433,14 @@ function escapeCsvCell(raw: string): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
-function showMainWindow(focusModuleId?: string, focusMetric?: string): void {
+function showMainWindow(
+  focusModuleId?: string,
+  focusMetric?: string,
+  options?: {
+    targetTab?: 'dashboard' | 'charts';
+    highlights?: Array<{ moduleId: string; metric: string }>;
+  }
+): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createMainWindow(true);
   } else {
@@ -446,11 +453,30 @@ function showMainWindow(focusModuleId?: string, focusMetric?: string): void {
     mainWindow.focus();
   }
 
-  if (focusModuleId && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('sensor:focus', {
+  if (
+    (focusModuleId || options?.targetTab || options?.highlights?.length) &&
+    mainWindow &&
+    !mainWindow.isDestroyed()
+  ) {
+    const focusPayload = {
       moduleId: focusModuleId,
       metric: focusMetric,
-    });
+      targetTab: options?.targetTab || 'charts',
+      highlights: options?.highlights,
+      token: Date.now(),
+    };
+    const targetWin = mainWindow;
+    if (targetWin.webContents.isLoading()) {
+      targetWin.webContents.once('did-finish-load', () => {
+        setTimeout(() => {
+          if (!targetWin.isDestroyed()) {
+            targetWin.webContents.send('sensor:focus', focusPayload);
+          }
+        }, 150);
+      });
+    } else {
+      targetWin.webContents.send('sensor:focus', focusPayload);
+    }
   }
 }
 
@@ -1891,6 +1917,7 @@ function showWindowsNotification(payload: {
   body: string;
   focusModuleId?: string;
   focusMetric?: string;
+  highlights?: Array<{ moduleId: string; metric: string }>;
 }): { sent: boolean; error?: string } {
   try {
     if (!Notification.isSupported()) {
@@ -1905,7 +1932,10 @@ function showWindowsNotification(payload: {
       icon: resolveAppIconPath('icon.png') || createTrayNativeImage(),
     });
     notification.on('click', () => {
-      showMainWindow(payload.focusModuleId, payload.focusMetric);
+      showMainWindow(payload.focusModuleId, payload.focusMetric, {
+        targetTab: 'dashboard',
+        highlights: payload.highlights,
+      });
     });
     notification.show();
     return { sent: true };
@@ -3206,7 +3236,10 @@ const MICROSOFT_STORE_WEB_URL =
 
   handleTrustedIpc('notifications:test-air-quality', () => {
     const res = showWindowsNotification(
-      buildTestNotificationPayload(store.getSettings())
+      buildTestNotificationPayload(
+        store.getSettings(),
+        store.getCachedStations()
+      )
     );
     return { success: res.sent, error: res.error };
   });

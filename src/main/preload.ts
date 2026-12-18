@@ -270,7 +270,13 @@ export interface WinAtmoAPI {
   onWidgetDirectionUpdated: (cb: (dir: 'up' | 'down') => void) => () => void;
   onMeasureQueryStatus: (cb: (status: MeasureQueryStatus) => void) => () => void;
   onFocusSensor: (
-    cb: (payload: { moduleId: string; metric?: string }) => void
+    cb: (payload: {
+      moduleId?: string;
+      metric?: string;
+      targetTab?: 'dashboard' | 'charts';
+      highlights?: Array<{ moduleId: string; metric: string }>;
+      token?: number;
+    }) => void
   ) => () => void;
   onDebugStream: (cb: (event: DebugStreamEvent) => void) => () => void;
   onSecurityUpdated: (cb: (payload: SecurityDataPayload) => void) => () => void;
@@ -457,7 +463,13 @@ const api: WinAtmoAPI = {
   onFocusSensor: (cb) => {
     const handler = (
       _e: any,
-      payload: { moduleId: string; metric?: string }
+      payload: {
+        moduleId?: string;
+        metric?: string;
+        targetTab?: 'dashboard' | 'charts';
+        highlights?: Array<{ moduleId: string; metric: string }>;
+        token?: number;
+      }
     ) => cb(payload);
     ipcRenderer.on('sensor:focus', handler);
     return () => ipcRenderer.removeListener('sensor:focus', handler);

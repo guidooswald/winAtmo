@@ -7998,3 +7998,57 @@ body {
   color: var(--accent-rose);
   border-color: rgba(244, 63, 94, 0.4);
 }
+
+/* ========================================================
+   NOTIFICATION CLICK HIGHLIGHT ANIMATION (SENSOR OVERVIEW)
+   ======================================================== */
+@keyframes moduleCardAlertGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  40% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-sky) 55%, transparent),
+      0 8px 24px -6px color-mix(in srgb, var(--accent-sky) 28%, transparent);
+  }
+}
+
+@keyframes metricAlertPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  45% {
+    transform: scale(1.014);
+    box-shadow:
+      0 0 0 2px var(--alert-highlight-color, var(--accent-sky)),
+      0 0 18px 2px color-mix(in srgb, var(--alert-highlight-color, var(--accent-sky)) 38%, transparent);
+  }
+}
+
+.module-card.module-card-alert-highlight {
+  animation: moduleCardAlertGlow 1.1s ease-in-out 3;
+}
+
+.metric-row-item.metric-row-alert-highlight {
+  --alert-highlight-color: var(--co2-color, var(--humidity-color, var(--accent-sky)));
+  position: relative;
+  z-index: 1;
+  border-color: var(--alert-highlight-color);
+  background: color-mix(in srgb, var(--alert-highlight-color) 14%, var(--bg-surface));
+  animation: metricAlertPulse 1.1s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .module-card.module-card-alert-highlight {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-sky) 55%, transparent);
+  }
+
+  .metric-row-item.metric-row-alert-highlight {
+    animation: none;
+    transform: none;
+    box-shadow: 0 0 0 2px var(--alert-highlight-color, var(--accent-sky));
+  }
+}

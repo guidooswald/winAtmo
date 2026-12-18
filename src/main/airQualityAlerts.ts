@@ -52,6 +52,10 @@ export interface AirQualityNotificationPayload {
   body: string;
   focusModuleId?: string;
   focusMetric?: string;
+  highlights?: Array<{
+    moduleId: string;
+    metric: 'co2' | 'humidity' | 'temperature';
+  }>;
 }
 
 interface AlertTrackState {
@@ -282,6 +286,18 @@ export function formatAirQualityNotification(
   if (events.length === 0) return null;
 
   const first = events[0];
+  const seenHighlights = new Set<string>();
+  const highlights: Array<{
+    moduleId: string;
+    metric: 'co2' | 'humidity' | 'temperature';
+  }> = [];
+  for (const ev of events) {
+    const key = `${ev.moduleId}::${ev.metric}`;
+    if (!seenHighlights.has(key)) {
+      seenHighlights.add(key);
+      highlights.push({ moduleId: ev.moduleId, metric: ev.metric });
+    }
+  }
 
   if (events.length === 1) {
     if (first.kind === 'co2') {
@@ -290,6 +306,7 @@ export function formatAirQualityNotification(
         body: `CO₂ reached ${Math.round(first.value)} ppm (threshold: ${Math.round(first.threshold)} ppm). Open windows to ventilate.`,
         focusModuleId: first.moduleId,
         focusMetric: first.metric,
+        highlights,
       };
     }
     if (first.kind === 'humidity') {
@@ -298,6 +315,7 @@ export function formatAirQualityNotification(
         body: `Humidity reached ${Math.round(first.value)}% (threshold: ${Math.round(first.threshold)}%). Consider ventilating or dehumidifying.`,
         focusModuleId: first.moduleId,
         focusMetric: first.metric,
+        highlights,
       };
     }
     return {
@@ -305,6 +323,7 @@ export function formatAirQualityNotification(
       body: `Temperature dropped to ${formatTemp(first.value, settings)} (threshold: ${formatTemp(first.threshold, settings)}).`,
       focusModuleId: first.moduleId,
       focusMetric: first.metric,
+      highlights,
     };
   }
 
@@ -331,6 +350,7 @@ export function formatAirQualityNotification(
       body: `${groups[0].parts.join(' • ')}. Check room ventilation and comfort.`,
       focusModuleId: first.moduleId,
       focusMetric: first.metric,
+      highlights,
     };
   }
 
@@ -346,14 +366,15 @@ export function formatAirQualityNotification(
     body: lines.join('\n'),
     focusModuleId: first.moduleId,
     focusMetric: first.metric,
+    highlights,
   };
 }
 
 /** Builds a sample Windows notification payload reflecting the user's current thresholds. */
-export function buildTestNotificationPayload(settings: UserSettings): {
-  title: string;
-  body: string;
-} {
+export function buildTestNotificationPayload(
+  settings: UserSettings,
+  stations?: WeatherStation[]
+): AirQualityNotificationPayload {
   const co2Enabled = settings.airQualityAlertCo2Enabled !== false;
   const humidityEnabled = settings.airQualityAlertHumidityEnabled !== false;
   const lowTempEnabled = settings.airQualityAlertLowTempEnabled !== false;
@@ -386,12 +407,46 @@ export function buildTestNotificationPayload(settings: UserSettings): {
     activeParts.push(`Temp ≤ ${formatTemp(lowTempThresholdC, settings)}`);
   }
 
+  let focusModuleId: string | undefined;
+  let focusMetric: 'co2' | 'humidity' | 'temperature' | undefined;
+  if (Array.isArray(stations)) {
+    const preferredMetrics: Array<'co2' | 'humidity' | 'temperature'> = [];
+    if (co2Enabled) preferredMetrics.push('co2');
+    if (humidityEnabled) preferredMetrics.push('humidity');
+    if (lowTempEnabled) preferredMetrics.push('temperature');
+    for (const fallbackMetric of ['co2', 'humidity', 'temperature'] as const) {
+      if (!preferredMetrics.includes(fallbackMetric)) {
+        preferredMetrics.push(fallbackMetric);
+      }
+    }
+
+    for (const station of stations) {
+      for (const mod of station.modules || []) {
+        if (!INDOOR_MODULE_TYPES.has(mod.type)) continue;
+        const available = mod.availableMetrics || [];
+        const matched = preferredMetrics.find((m) => available.includes(m));
+        if (matched) {
+          focusModuleId = mod.id;
+          focusMetric = matched;
+          break;
+        }
+      }
+      if (focusModuleId) break;
+    }
+  }
+
   return {
     title: 'winAtmo • Test Air Quality Alert',
     body:
       activeParts.length > 0
         ? `Windows notifications are working. Active indoor rules: ${activeParts.join(' • ')}.`
         : 'Windows notifications are working, but all individual air quality alert rules are currently unchecked.',
+    focusModuleId,
+    focusMetric,
+    highlights:
+      focusModuleId && focusMetric
+        ? [{ moduleId: focusModuleId, metric: focusMetric }]
+        : undefined,
   };
 }
 

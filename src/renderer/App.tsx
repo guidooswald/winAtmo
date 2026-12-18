@@ -186,6 +186,10 @@ const MainStudioApp: React.FC = () => {
     moduleId: string;
     metric?: string;
   } | null>(null);
+  const [dashboardHighlight, setDashboardHighlight] = useState<{
+    items: Array<{ moduleId: string; metric: MetricType }>;
+    token: number;
+  } | null>(null);
   const [customThemeRevision, setCustomThemeRevision] = useState(0);
 
   useEffect(() => {
@@ -242,8 +246,36 @@ const MainStudioApp: React.FC = () => {
     });
 
     const unsubFocus = window.winatmo.onFocusSensor((payload) => {
-      setChartFocus(payload);
-      setActiveTab('charts');
+      if (payload.targetTab === 'dashboard') {
+        setActiveTab('dashboard');
+        const items =
+          Array.isArray(payload.highlights) && payload.highlights.length > 0
+            ? payload.highlights
+                .filter(
+                  (h): h is { moduleId: string; metric: MetricType } =>
+                    Boolean(h?.moduleId && h?.metric)
+                )
+            : payload.moduleId && payload.metric
+              ? [
+                  {
+                    moduleId: payload.moduleId,
+                    metric: payload.metric as MetricType,
+                  },
+                ]
+              : [];
+        if (items.length > 0) {
+          setDashboardHighlight({
+            items,
+            token: payload.token || Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (payload.moduleId) {
+        setChartFocus({ moduleId: payload.moduleId, metric: payload.metric });
+        setActiveTab('charts');
+      }
     });
 
     const quotaDecayTimer = window.setInterval(() => {
@@ -372,6 +404,7 @@ const MainStudioApp: React.FC = () => {
     setAccount({ loggedIn: false });
     setStations([]);
     setChartFocus(null);
+    setDashboardHighlight(null);
     setActiveTab('dashboard');
   };
 
@@ -423,6 +456,8 @@ const MainStudioApp: React.FC = () => {
         setActiveTab={setActiveTab}
         chartFocus={chartFocus}
         setChartFocus={setChartFocus}
+        dashboardHighlight={dashboardHighlight}
+        setDashboardHighlight={setDashboardHighlight}
         handleUpdateSettings={handleUpdateSettings}
         handleStartWebLogin={handleStartWebLogin}
         handleStartOAuthLogin={handleStartOAuthLogin}
@@ -473,6 +508,16 @@ interface MainStudioShellProps {
   setActiveTab: (tab: 'dashboard' | 'charts' | 'map' | 'security' | 'settings') => void;
   chartFocus: { moduleId: string; metric?: string } | null;
   setChartFocus: (focus: { moduleId: string; metric?: string } | null) => void;
+  dashboardHighlight: {
+    items: Array<{ moduleId: string; metric: MetricType }>;
+    token: number;
+  } | null;
+  setDashboardHighlight: (
+    highlight: {
+      items: Array<{ moduleId: string; metric: MetricType }>;
+      token: number;
+    } | null
+  ) => void;
   handleUpdateSettings: (partial: Partial<UserSettings>) => Promise<void>;
   handleStartWebLogin: () => Promise<void>;
   handleStartOAuthLogin: (
@@ -520,6 +565,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
   setActiveTab,
   chartFocus,
   setChartFocus,
+  dashboardHighlight,
+  setDashboardHighlight,
   handleUpdateSettings,
   handleStartWebLogin,
   handleStartOAuthLogin,
@@ -1243,6 +1290,8 @@ const MainStudioShell: React.FC<MainStudioShellProps> = ({
                 stations={stations}
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
+                highlightFocus={dashboardHighlight}
+                onClearHighlight={() => setDashboardHighlight(null)}
                 onOpenInChart={(moduleId: string, metric: MetricType) => {
                   setChartFocus({ moduleId, metric });
                   setActiveTab('charts');

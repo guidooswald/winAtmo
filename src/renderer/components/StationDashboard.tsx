@@ -166,6 +166,11 @@ interface StationDashboardProps {
   settings: UserSettings;
   onUpdateSettings: (partial: Partial<UserSettings>) => void;
   onOpenInChart: (moduleId: string, metric: MetricType) => void;
+  highlightFocus?: {
+    items: Array<{ moduleId: string; metric: MetricType }>;
+    token: number;
+  } | null;
+  onClearHighlight?: () => void;
 }
 
 /** Displays station telemetry cards, metric tiles, drag-and-drop module ordering, and quick pin/chart links. */
@@ -174,6 +179,8 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
   settings,
   onUpdateSettings,
   onOpenInChart,
+  highlightFocus,
+  onClearHighlight,
 }) => {
   const { t, formatDate, formatTime } = useI18n();
   const [filterMode, setFilterMode] = useState<
@@ -193,6 +200,12 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
   const [forecastsByStation, setForecastsByStation] = useState<
     Record<string, StationForecastPayload>
   >({});
+  const [activeHighlightKeys, setActiveHighlightKeys] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [activeHighlightModules, setActiveHighlightModules] = useState<
+    Set<string>
+  >(() => new Set());
   const draggedTileRef = useRef<{
     stationId: string;
     moduleId: string;
@@ -219,6 +232,68 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!highlightFocus || highlightFocus.items.length === 0) {
+      return;
+    }
+
+    if (filterMode === 'outdoor' || filterMode === 'diagnostics') {
+      setFilterMode('all');
+    }
+
+    const keys = new Set(
+      highlightFocus.items.map((item) => `${item.moduleId}::${item.metric}`)
+    );
+    const modIds = new Set(highlightFocus.items.map((item) => item.moduleId));
+
+    // Briefly clear before re-applying so repeated clicks restart CSS keyframes without remounting nodes
+    setActiveHighlightKeys(new Set());
+    setActiveHighlightModules(new Set());
+
+    const firstItem = highlightFocus.items[0];
+    const firstKey = `${firstItem.moduleId}::${firstItem.metric}`;
+    let rafId = 0;
+    const scrollTimer = window.setTimeout(() => {
+      setActiveHighlightKeys(keys);
+      setActiveHighlightModules(modIds);
+      rafId = window.requestAnimationFrame(() => {
+        const escapedKey =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(firstKey)
+            : firstKey.replace(/["\\]/g, '\\$&');
+        const rowEl = document.querySelector(
+          `[data-metric-key="${escapedKey}"]`
+        );
+        if (rowEl instanceof HTMLElement) {
+          rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        const escapedModId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(firstItem.moduleId)
+            : firstItem.moduleId.replace(/["\\]/g, '\\$&');
+        const cardEl = document.querySelector(
+          `[data-module-id="${escapedModId}"]`
+        );
+        if (cardEl instanceof HTMLElement) {
+          cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    }, 80);
+
+    const clearTimer = window.setTimeout(() => {
+      setActiveHighlightKeys(new Set());
+      setActiveHighlightModules(new Set());
+      onClearHighlight?.();
+    }, 3600);
+
+    return () => {
+      window.clearTimeout(scrollTimer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(clearTimer);
+    };
+  }, [highlightFocus, onClearHighlight]);
 
   const stationCoordSignature = useMemo(
     () =>
@@ -730,7 +805,7 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                       key={mod.id}
                       data-module-id={mod.id}
                       draggable
-                      className={`module-card draggable-tile${isDragging ? ' dragging' : ''}${isDragOver ? ' drag-over' : ''}`}
+                      className={`module-card draggable-tile${isDragging ? ' dragging' : ''}${isDragOver ? ' drag-over' : ''}${activeHighlightModules.has(mod.id) ? ' module-card-alert-highlight' : ''}`}
                       onDragStart={(e) => {
                         const targetEl = e.target as HTMLElement | null;
                         if (targetEl?.closest('button, a, input, select')) {
@@ -898,15 +973,23 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                               ? getHumidityQualityBadge(liveVal)
                               : null;
 
+                          const isRowHighlighted = activeHighlightKeys.has(
+                            `${mod.id}::${metric}`
+                          );
+                          const rowBaseClass = co2Level
+                            ? `metric-row-item co2-metric-row co2-level-${co2Level.level}`
+                            : humidityLevel
+                              ? `metric-row-item humidity-metric-row humidity-level-${humidityLevel.level}`
+                              : 'metric-row-item';
+
                           return (
                             <div
                               key={metric}
+                              data-metric-key={`${mod.id}::${metric}`}
                               className={
-                                co2Level
-                                  ? `metric-row-item co2-metric-row co2-level-${co2Level.level}`
-                                  : humidityLevel
-                                    ? `metric-row-item humidity-metric-row humidity-level-${humidityLevel.level}`
-                                    : 'metric-row-item'
+                                isRowHighlighted
+                                  ? `${rowBaseClass} metric-row-alert-highlight`
+                                  : rowBaseClass
                               }
                               title={
                                 co2Level
