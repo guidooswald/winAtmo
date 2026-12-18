@@ -887,8 +887,14 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
                             metric === 'co2' && liveVal !== undefined
                               ? getCo2QualityBadge(liveVal)
                               : null;
+                          const isIndoorModule =
+                            mod.type === 'NAMain' ||
+                            mod.type === 'NAModule4' ||
+                            mod.type === 'NHC';
                           const humidityLevel =
-                            metric === 'humidity' && liveVal !== undefined
+                            isIndoorModule &&
+                            metric === 'humidity' &&
+                            liveVal !== undefined
                               ? getHumidityQualityBadge(liveVal)
                               : null;
 
