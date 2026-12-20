@@ -115,10 +115,14 @@ import {
   WeatherStation,
 } from '../renderer/types';
 
+const DESKTOP_APP_USER_MODEL_ID = app.isPackaged
+  ? 'guidooswald.winAtmo'
+  : 'guidooswald.winAtmo.dev';
+
 app.setName('winAtmo');
 app.name = 'winAtmo';
 if (process.platform === 'win32' && !process.windowsStore) {
-  app.setAppUserModelId('guidooswald.winAtmo');
+  app.setAppUserModelId(DESKTOP_APP_USER_MODEL_ID);
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -1930,6 +1934,85 @@ function setupTokenAutoUpdate(): void {
   }, 3 * 60 * 1000);
 }
 
+function setRegistryStringValue(
+  keyPath: string,
+  valueName: string,
+  valueData: string
+): Promise<void> {
+  return new Promise((resolve) => {
+    execFile(
+      'reg.exe',
+      ['add', keyPath, '/v', valueName, '/t', 'REG_SZ', '/d', valueData, '/f'],
+      { windowsHide: true },
+      () => resolve()
+    );
+  });
+}
+
+/**
+ * Registers the `winAtmo` AppUserModelID display metadata and Start Menu shortcut on
+ * non-Store Windows builds so toast notifications show "winAtmo" instead of "Electron".
+ */
+async function ensureWindowsNotificationIdentity(aumid: string): Promise<void> {
+  if (process.platform !== 'win32' || process.windowsStore) {
+    return;
+  }
+
+  try {
+    const regKey = `HKCU\\Software\\Classes\\AppUserModelId\\${aumid}`;
+    const iconUri = resolveAppIconPath('icon.png') || resolveAppIconPath('icon.ico');
+    await setRegistryStringValue(regKey, 'DisplayName', 'winAtmo');
+    await setRegistryStringValue(regKey, 'IconBackgroundColor', '0');
+    if (iconUri) {
+      await setRegistryStringValue(regKey, 'IconUri', iconUri);
+    }
+  } catch (err) {
+    console.warn('[Main] Failed to register AppUserModelId metadata:', err);
+  }
+
+  try {
+    const programsDir = path.join(
+      app.getPath('appData'),
+      'Microsoft',
+      'Windows',
+      'Start Menu',
+      'Programs'
+    );
+    if (!fs.existsSync(programsDir)) {
+      return;
+    }
+
+    const shortcutPath = path.join(programsDir, 'winAtmo.lnk');
+    const appPath = app.getAppPath();
+    const mainScript = path.join(appPath, 'dist', 'main', 'main.js');
+    shell.writeShortcutLink(shortcutPath, 'replace', {
+      target: process.execPath,
+      args: !app.isPackaged ? `"${mainScript}"` : '',
+      cwd: app.isPackaged ? path.dirname(process.execPath) : appPath,
+      description: 'winAtmo',
+      icon: resolveAppIconPath('icon.ico') || process.execPath,
+      iconIndex: 0,
+      appUserModelId: aumid,
+    });
+
+    const staleElectronShortcut = path.join(programsDir, 'Electron.lnk');
+    if (fs.existsSync(staleElectronShortcut)) {
+      try {
+        const existing = shell.readShortcutLink(staleElectronShortcut);
+        if (
+          existing?.target &&
+          path.normalize(existing.target).toLowerCase() ===
+            path.normalize(process.execPath).toLowerCase()
+        ) {
+          fs.unlinkSync(staleElectronShortcut);
+        }
+      } catch {}
+    }
+  } catch (err) {
+    console.warn('[Main] Failed to update Start Menu notification shortcut:', err);
+  }
+}
+
 interface NotificationClickTarget {
   focusModuleId?: string;
   focusMetric?: string;
@@ -3571,6 +3654,7 @@ app.whenReady().then(async () => {
   });
 
   registerIpcHandlers();
+  await ensureWindowsNotificationIdentity(DESKTOP_APP_USER_MODEL_ID);
   await initTaskbarIconRenderer();
 
   if (
