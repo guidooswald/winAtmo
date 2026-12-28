@@ -115,7 +115,7 @@ winAtmo employs a secure, high-performance multi-process architecture:
 
 ## Installation & Getting Started
 
-### Option 1: Microsoft Store (Recommended)
+### Option 1: Microsoft Store (Windows, Recommended)
 
 For the easiest install, zero dependencies, and automatic background updates, get **winAtmo** directly from the Microsoft Store:
 
@@ -127,14 +127,44 @@ For the easiest install, zero dependencies, and automatic background updates, ge
 
 ---
 
-### Option 2: Run from Source / GitHub
+### Option 2: Linux (Debian / MX Linux / Ubuntu & AppImage)
+
+Pre-built Linux x64 packages (`.deb` and `.AppImage`) can be downloaded from the **GitHub Actions** workflow artifacts (`Build Linux Packages`) or built locally from source with `npm run build:linux`.
+
+#### Install `.deb` (Recommended for Debian, MX Linux, Ubuntu, Mint)
+```bash
+sudo apt install ./winAtmo-0.6.0-amd64.deb
+winatmo
+```
+*(Replace `0.6.0` with the version you downloaded. Using `apt install` automatically resolves runtime dependencies.)*
+
+#### Run Portable `.AppImage`
+```bash
+chmod +x ./winAtmo-0.6.0-x86_64.AppImage
+./winAtmo-0.6.0-x86_64.AppImage
+```
+> **Ubuntu 24.04+ note:** Prefer the `.deb` package over the AppImage to avoid Chromium user-namespace AppArmor sandbox prompts (or launch the AppImage with `--no-sandbox` if needed).
+
+#### Linux Desktop Notes
+- **Encrypted credential storage:** winAtmo never falls back to plaintext token storage. On Linux it uses Electron `safeStorage` backed by your OS keyring (`libsecret` / `gnome-keyring` or `kwallet`). On lightweight desktops such as **MX Linux (Xfce)**, make sure `gnome-keyring` is installed and unlocked:
+  ```bash
+  sudo apt install gnome-keyring
+  ```
+  You can verify the detected backend in **Settings → Debug Console**.
+- **System tray:** On **Xfce**, make sure the *Status Tray Plugin* is added to your panel so live sensor readings appear. On **GNOME**, install the *AppIndicator and KStatusNotifierItem Support* extension.
+- **Autostart on login:** Enabling autostart in Settings manages a standard Freedesktop XDG entry at `~/.config/autostart/winatmo.desktop`.
+- **Floating widget (X11 vs. Wayland):** Full positioning and always-on-top behavior work out of the box on **X11 / Xfce**. Under **Wayland**, compositors restrict global window placement and always-on-top pinning; run with `--ozone-platform=x11` (XWayland) if you prefer X11 widget behavior.
+
+---
+
+### Option 3: Run or Build from Source (Windows & Linux)
 
 #### Prerequisites
-- Windows 10 or Windows 11
+- Windows 10/11 or Linux (`x64`)
 - Node.js 22+
 
 #### Installation & Build
-```powershell
+```bash
 # Clone the repository
 git clone https://github.com/guidooswald/winAtmo.git
 cd winAtmo
@@ -144,10 +174,16 @@ npm install
 npm run build
 npm start
 ```
-Or double-click **`run.bat`** to build (if needed) and launch the native Windows app.
+On Windows, you can also double-click **`run.bat`** to build (if needed) and launch the app.
+
+#### Build Linux Installers (on Linux or WSL 2)
+```bash
+npm run build:linux
+```
+This outputs `winAtmo-<version>-amd64.deb` and `winAtmo-<version>-x86_64.AppImage` into `dist/linux/`.
 
 #### Development Mode (Hot Reload)
-```powershell
+```bash
 npm run dev
 ```
 
