@@ -15,7 +15,7 @@
     "lint": "tsc --noEmit",
     "generate:icons": "powershell -ExecutionPolicy Bypass -File scripts/generate-icons.ps1",
     "build:msix": "npm run build && electron-builder --win",
-    "build:linux": "npm run build && electron-builder --linux --config.directories.output=dist/linux"
+    "build:linux": "npm run build && electron-builder --linux --publish never --config.directories.output=dist/linux"
   },
   "build": {
     "appId": "guidooswald.winAtmo",
