@@ -1182,16 +1182,20 @@ export const StationDashboard: React.FC<StationDashboardProps> = ({
         >
           guido.swiss <ExternalLink size={10} />
         </a>
-        <span className="footer-sep">•</span>
-        <button
-          type="button"
-          className="footer-rate-btn"
-          onClick={() => window.winatmo.openStoreReview?.()}
-          title={t('footer_rate_app')}
-        >
-          <Star size={10} />
-          <span>{t('footer_rate_app')}</span>
-        </button>
+        {(window.winatmo?.platform || 'win32') === 'win32' && (
+          <>
+            <span className="footer-sep">•</span>
+            <button
+              type="button"
+              className="footer-rate-btn"
+              onClick={() => window.winatmo.openStoreReview?.()}
+              title={t('footer_rate_app')}
+            >
+              <Star size={10} />
+              <span>{t('footer_rate_app')}</span>
+            </button>
+          </>
+        )}
       </footer>
     </div>
   );

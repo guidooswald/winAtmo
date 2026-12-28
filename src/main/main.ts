@@ -14,9 +14,11 @@ import {
   Notification,
   nativeImage,
   nativeTheme,
+  safeStorage,
   screen,
   session,
 } from 'electron';
+import os from 'os';
 import path from 'path';
 import fs from 'fs';
 /**
@@ -163,17 +165,68 @@ let client: NetatmoClient;
 let webAuth: WebAuthManager;
 
 /**
- * Configures the application to launch at Windows user login.
- * Supports both standalone/unpackaged Win32 execution (registry Run key)
+ * Configures the application to launch at OS user login.
+ * Supports Linux XDG autostart (`.desktop`), standalone Win32 execution (registry Run key),
  * and packaged Windows Store (MSIX / Centennial windows.startupTask).
  */
 function applyStartupRegistration(enabled: boolean): void {
+  const isBundledApp =
+    fs.existsSync(path.join(process.resourcesPath, 'app.asar')) ||
+    fs.existsSync(path.join(process.resourcesPath, 'app'));
+
+  if (process.platform === 'linux') {
+    try {
+      const configHome =
+        process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+      const autostartDir = path.join(configHome, 'autostart');
+      const desktopFilePath = path.join(autostartDir, 'winatmo.desktop');
+
+      if (!enabled) {
+        if (fs.existsSync(desktopFilePath)) {
+          fs.unlinkSync(desktopFilePath);
+        }
+        return;
+      }
+
+      if (!fs.existsSync(autostartDir)) {
+        fs.mkdirSync(autostartDir, { recursive: true });
+      }
+
+      const execBinary = process.env.APPIMAGE || process.execPath;
+      const quoteExecArg = (arg: string) =>
+        /[\s"'\\]/.test(arg) ? `"${arg.replace(/(["\\])/g, '\\$1')}"` : arg;
+      const execParts = [quoteExecArg(execBinary)];
+      if (!process.env.APPIMAGE && !isBundledApp) {
+        execParts.push(quoteExecArg(path.resolve(app.getAppPath())));
+      }
+      execParts.push('--autostart');
+
+      const desktopEntry = [
+        '[Desktop Entry]',
+        'Type=Application',
+        'Version=1.0',
+        'Name=winAtmo',
+        'Comment=Netatmo Weather Station & Security Desktop Studio',
+        `Exec=${execParts.join(' ')}`,
+        'Icon=winAtmo',
+        'Terminal=false',
+        'Categories=Utility;Science;',
+        'X-GNOME-Autostart-enabled=true',
+        '',
+      ].join('\n');
+
+      fs.writeFileSync(desktopFilePath, desktopEntry, {
+        encoding: 'utf-8',
+        mode: 0o644,
+      });
+    } catch (err) {
+      console.warn('[Startup] Failed to update XDG autostart entry:', err);
+    }
+    return;
+  }
+
   // 1. Unpackaged / standard Win32 environment (Electron loginItemSettings)
   try {
-    const isBundledApp =
-      fs.existsSync(path.join(process.resourcesPath, 'app.asar')) ||
-      fs.existsSync(path.join(process.resourcesPath, 'app'));
-
     const startupArgs = isBundledApp
       ? ['--autostart']
       : [path.resolve(app.getAppPath()), '--autostart'];
@@ -253,11 +306,11 @@ function isTrustedAppUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'file:') {
-      const expected = path
-        .resolve(__dirname, '../renderer/index.html')
-        .toLowerCase();
-      const target = path.resolve(fileURLToPath(parsed)).toLowerCase();
-      return target === expected;
+      const expected = path.resolve(__dirname, '../renderer/index.html');
+      const target = path.resolve(fileURLToPath(parsed));
+      return process.platform === 'win32'
+        ? target.toLowerCase() === expected.toLowerCase()
+        : target === expected;
     }
     const entry = getRendererEntryUrl();
     if (entry.isDev && parsed.protocol === 'http:') {
@@ -1575,11 +1628,14 @@ function resolveAppIconPath(fileName: 'icon.ico' | 'icon.png'): string | null {
 }
 
 /**
- * Resolves the multi-resolution Windows `.ico` path for window taskbar icons,
- * falling back to {@link createTrayNativeImage} if unavailable.
+ * Resolves the platform-appropriate application window icon path (`.ico` on Windows,
+ * `.png` on Linux/macOS), falling back to {@link createTrayNativeImage} if unavailable.
  */
 function getAppWindowIcon(): string | Electron.NativeImage {
-  return resolveAppIconPath('icon.ico') || createTrayNativeImage();
+  if (process.platform === 'win32') {
+    return resolveAppIconPath('icon.ico') || createTrayNativeImage();
+  }
+  return resolveAppIconPath('icon.png') || createTrayNativeImage();
 }
 
 /**
@@ -1704,7 +1760,7 @@ function updateTrayTooltipAndMenu(): void {
     if (tray && !tray.isDestroyed()) {
       tray.setImage(primaryImg);
     }
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
       if (reading) {
         mainWindow.setOverlayIcon(primaryImg, reading.fullLabel);
       } else {
@@ -1838,7 +1894,7 @@ function updateTrayTooltipAndMenu(): void {
     },
     { type: 'separator' },
     {
-      label: 'Start with Windows',
+      label: process.platform === 'win32' ? 'Start with Windows' : 'Start on Login',
       type: 'checkbox',
       checked: Boolean(settings.launchOnStartup),
       click: () => {
@@ -3131,6 +3187,12 @@ const MICROSOFT_STORE_WEB_URL =
   );
 
   handleTrustedIpc('shell:open-store-review', async () => {
+    if (process.platform !== 'win32') {
+      try {
+        await shell.openExternal('https://github.com/guidooswald/winAtmo');
+      } catch {}
+      return;
+    }
     try {
       await shell.openExternal(MICROSOFT_STORE_REVIEW_URI);
     } catch {
@@ -3631,6 +3693,28 @@ app.whenReady().then(async () => {
 
   store = new AppStore();
   await store.init();
+  if (process.platform === 'linux') {
+    const encryptionAvailable =
+      typeof safeStorage.isEncryptionAvailable === 'function' &&
+      safeStorage.isEncryptionAvailable();
+    const backend =
+      typeof safeStorage.getSelectedStorageBackend === 'function'
+        ? safeStorage.getSelectedStorageBackend()
+        : 'unknown';
+    if (encryptionAvailable) {
+      debugLogger.log(
+        'info',
+        'Security',
+        `Linux safeStorage keyring active (backend: ${backend}).`
+      );
+    } else {
+      debugLogger.log(
+        'warn',
+        'Security',
+        `Linux OS keyring unavailable (backend: ${backend}). Install/unlock gnome-keyring (libsecret) or kwallet to persist encrypted credentials.`
+      );
+    }
+  }
   db = new TimeSeriesDatabase();
   debugLogger.attachApiCallPersistence({
     recordApiCall: (record) => db.recordApiCall(record),

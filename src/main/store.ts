@@ -57,7 +57,11 @@ async function encryptSecretAsync(plain?: string): Promise<string | undefined> {
     console.warn('[AppStore] Secret encryption failed; refusing plaintext fallback:', err);
     return undefined;
   }
-  console.warn('[AppStore] OS credential encryption unavailable; refusing plaintext storage.');
+  console.warn(
+    process.platform === 'linux'
+      ? '[AppStore] Linux OS keyring (gnome-keyring / libsecret or kwallet) unavailable; refusing plaintext storage.'
+      : '[AppStore] OS credential encryption unavailable; refusing plaintext storage.'
+  );
   return undefined;
 }
 
@@ -325,7 +329,7 @@ export class AppStore {
                 null,
                 2
               ),
-              'utf-8'
+              { encoding: 'utf-8', mode: 0o600 }
             );
           } catch {}
         }
@@ -436,7 +440,7 @@ export class AppStore {
       await fs.promises.writeFile(
         this.filePath,
         JSON.stringify(diskState, null, 2),
-        'utf-8'
+        { encoding: 'utf-8', mode: 0o600 }
       );
     } catch (err) {
       console.error('[AppStore] Failed to save state asynchronously:', err);
@@ -502,7 +506,7 @@ export class AppStore {
       fs.writeFileSync(
         this.filePath,
         JSON.stringify(diskState, null, 2),
-        'utf-8'
+        { encoding: 'utf-8', mode: 0o600 }
       );
     } catch (err) {
       console.error('[AppStore] Failed to flush state synchronously:', err);
@@ -606,7 +610,9 @@ export class AppStore {
     const cipher = await encryptSecretAsync(plain);
     if (!cipher || !cipher.startsWith(DPAPI_PREFIX)) {
       throw new Error(
-        'OS credential encryption (DPAPI/safeStorage) is unavailable; refusing to store plaintext API keys.'
+        process.platform === 'linux'
+          ? 'Linux OS keyring (gnome-keyring / libsecret or kwallet) is unavailable; refusing to store plaintext API keys.'
+          : 'OS credential encryption (DPAPI/safeStorage) is unavailable; refusing to store plaintext API keys.'
       );
     }
     const fileContent = JSON.stringify(
@@ -621,7 +627,10 @@ export class AppStore {
       null,
       2
     );
-    await fs.promises.writeFile(this.apiKeysPath, fileContent, 'utf-8');
+    await fs.promises.writeFile(this.apiKeysPath, fileContent, {
+      encoding: 'utf-8',
+      mode: 0o600,
+    });
   }
 
   /** Validates and encrypts OAuth client credentials and optional tokens into `netatmo-api-keys.enc.json`. */

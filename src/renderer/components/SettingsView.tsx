@@ -360,6 +360,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
 }) => {
   const { t, formatNumber, formatDate, formatTime } = useI18n();
+  const isWindows = (window.winatmo?.platform || 'win32') === 'win32';
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [loadingStats, setLoadingStats] = useState<boolean>(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState<boolean>(false);
@@ -389,18 +390,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       if (res?.success) {
         setTestAlertStatus({
           ok: true,
-          text: 'Test notification sent to Windows.',
+          text: isWindows
+            ? 'Test notification sent to Windows.'
+            : 'Test notification sent.',
         });
       } else {
         setTestAlertStatus({
           ok: false,
-          text: res?.error || 'Could not send Windows notification.',
+          text:
+            res?.error ||
+            (isWindows
+              ? 'Could not send Windows notification.'
+              : 'Could not send desktop notification.'),
         });
       }
     } catch (err: any) {
       setTestAlertStatus({
         ok: false,
-        text: err?.message || 'Could not send Windows notification.',
+        text:
+          err?.message ||
+          (isWindows
+            ? 'Could not send Windows notification.'
+            : 'Could not send desktop notification.'),
       });
     }
     setTimeout(() => setTestAlertStatus(null), 5000);
@@ -456,7 +467,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
       if (res.success) {
         setOauthClientSecret('');
-        setSaveFeedback('API keys saved locally in encrypted file (DPAPI).');
+        setSaveFeedback(
+          isWindows
+            ? 'API keys saved locally in encrypted file (DPAPI).'
+            : 'API keys saved locally in encrypted file (Keyring).'
+        );
         await loadKeysInfo();
         setTimeout(() => setSaveFeedback(null), 4000);
       } else {
@@ -1089,7 +1104,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onUpdateSettings({ launchOnStartup: e.target.checked })
               }
             />
-            <span>Start winAtmo automatically on Windows login</span>
+            <span>
+              {isWindows
+                ? 'Start winAtmo automatically on Windows login'
+                : 'Start winAtmo automatically on login'}
+            </span>
           </label>
         </div>
 
@@ -1158,7 +1177,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <Gauge size={14} className="accent-icon" /> Taskbar & System Tray Icon Display
               </label>
               <small className="field-hint" style={{ marginTop: 2, display: 'block' }}>
-                Show a live sensor reading (e.g. outside temperature) directly in your Windows taskbar tray instead of the standard icon.
+                {isWindows
+                  ? 'Show a live sensor reading (e.g. outside temperature) directly in your Windows taskbar tray instead of the standard icon.'
+                  : 'Show a live sensor reading (e.g. outside temperature) directly in your system tray instead of the standard icon.'}
               </small>
             </div>
             <div className="inline-input-row" style={{ marginTop: 0 }}>
@@ -1229,7 +1250,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             Second Taskbar Sensor Reading
                           </label>
                           <small className="field-hint">
-                            Optional second live reading in the system tray (on Windows 11, drag it out of the tray overflow menu once to pin it).
+                            {isWindows
+                              ? 'Optional second live reading in the system tray (on Windows 11, drag it out of the tray overflow menu once to pin it).'
+                              : 'Optional second live reading in the system tray.'}
                           </small>
                         </div>
                         <div className="inline-input-row" style={{ marginTop: 0 }}>
@@ -1521,7 +1544,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {settings.pinnedSensors.length === 0 ? (
             <p className="muted-text">
               No sensors pinned yet. Click the pin icon on any sensor card in the
-              Dashboard tab to display it on the Windows Taskbar Widget.
+              Dashboard tab to display it on the{' '}
+              {isWindows ? 'Windows Taskbar Widget' : 'Desktop Widget'}.
             </p>
           ) : (
             <div className="pinned-chips-wrap">
@@ -1560,10 +1584,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="settings-title-group">
             <Bell size={18} className="accent-icon" />
             <div>
-              <h3>Windows Air Quality Notifications</h3>
+              <h3>
+                {isWindows
+                  ? 'Windows Air Quality Notifications'
+                  : 'Desktop Air Quality Notifications'}
+              </h3>
               <p>
-                Send Windows notifications when indoor sensors detect high CO₂,
-                high humidity, or low temperatures.
+                {isWindows
+                  ? 'Send Windows notifications when indoor sensors detect high CO₂, high humidity, or low temperatures.'
+                  : 'Send desktop notifications when indoor sensors detect high CO₂, high humidity, or low temperatures.'}
               </p>
             </div>
           </div>
@@ -1596,7 +1625,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               className="action-btn subtle"
               onClick={handleSendTestNotification}
-              title="Send a sample Windows notification with current rules"
+              title={
+                isWindows
+                  ? 'Send a sample Windows notification with current rules'
+                  : 'Send a sample desktop notification with current rules'
+              }
             >
               <BellRing size={14} /> Send Test
             </button>
@@ -2169,7 +2202,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                 {storedKeysInfo?.hasStoredKeys ? (
                   <span className="badge success" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Lock size={11} /> Locally Encrypted (DPAPI)
+                    <Lock size={11} />{' '}
+                    {isWindows
+                      ? 'Locally Encrypted (DPAPI)'
+                      : 'Locally Encrypted (Keyring)'}
                   </span>
                 ) : (
                   <span className="badge subtle">No Stored File</span>
@@ -2193,7 +2229,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 dev.netatmo.com/apps <ExternalLink size={11} />
               </a>
-              ) in a local encrypted file on your PC. Secrets are encrypted using Windows DPAPI (crypt32) and are never sent to GitHub or cloud servers.
+              ) in a local encrypted file on your PC.{' '}
+              {isWindows
+                ? 'Secrets are encrypted using Windows DPAPI (crypt32) and are never sent to GitHub or cloud servers.'
+                : 'Secrets are encrypted using your system keyring (libsecret / KWallet) and are never sent to GitHub or cloud servers.'}
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, margin: '12px 0' }}>
@@ -2203,7 +2242,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   checked={Boolean(settings.storeApiKeysLocally || storedKeysInfo?.hasStoredKeys)}
                   onChange={(e) => onUpdateSettings({ storeApiKeysLocally: e.target.checked })}
                 />
-                <span><strong>Store API keys locally in an encrypted file</strong> (AES/DPAPI hardware-backed)</span>
+                <span>
+                  <strong>Store API keys locally in an encrypted file</strong>{' '}
+                  {isWindows
+                    ? '(AES/DPAPI hardware-backed)'
+                    : '(OS keyring encrypted)'}
+                </span>
               </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, cursor: 'pointer' }}>

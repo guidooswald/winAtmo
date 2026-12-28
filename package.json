@@ -14,7 +14,8 @@
     "start": "node scripts/start.mjs",
     "lint": "tsc --noEmit",
     "generate:icons": "powershell -ExecutionPolicy Bypass -File scripts/generate-icons.ps1",
-    "build:msix": "npm run build && electron-builder --win"
+    "build:msix": "npm run build && electron-builder --win",
+    "build:linux": "npm run build && electron-builder --linux --config.directories.output=dist/linux"
   },
   "build": {
     "appId": "guidooswald.winAtmo",
@@ -77,6 +78,56 @@
       "maxVersionTested": "10.0.26100.0",
       "customExtensionsPath": "build/appx/extensions.xml",
       "artifactName": "${productName}-${version}-${arch}.msix"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icons",
+      "category": "Utility",
+      "maintainer": "Guido Oswald <guido@guido.swiss>",
+      "synopsis": "Desktop client for Netatmo Weather Stations & Security",
+      "desktop": {
+        "entry": {
+          "Name": "winAtmo",
+          "Comment": "Netatmo Weather Station & Security Desktop Studio",
+          "Categories": "Utility;Science;",
+          "StartupWMClass": "winAtmo"
+        }
+      },
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "compression": "xz",
+      "depends": [
+        "libgtk-3-0 | libgtk-3-0t64",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0 | libatspi2.0-0t64",
+        "libuuid1",
+        "libsecret-1-0"
+      ],
+      "recommends": [
+        "libayatana-appindicator3-1 | libappindicator3-1",
+        "gnome-keyring"
+      ]
+    },
+    "appImage": {
+      "artifactName": "${productName}-${version}-${arch}.AppImage"
     }
   },
   "keywords": [
@@ -89,6 +140,7 @@
     "electron"
   ],
   "author": "Guido Oswald",
+  "homepage": "https://github.com/guidooswald/winAtmo",
   "license": "MIT",
   "dependencies": {
     "hls.js": "^1.7.4",

@@ -470,7 +470,7 @@ export async function generateTaskbarIcon(
             const maxW = size * 0.95;
             const maxH = size * 0.89;
             const minScaleX = str.length >= 4 ? 0.84 : str.length === 3 ? 0.90 : 0.96;
-            const fontFamily = '"Franklin Gothic Demi Cond", "Arial Narrow", "Trebuchet MS", "Segoe UI", sans-serif';
+            const fontFamily = '"Franklin Gothic Demi Cond", "Arial Narrow", "Liberation Sans Narrow", "Ubuntu Condensed", "Roboto Condensed", "DejaVu Sans", "Noto Sans", "Trebuchet MS", "Segoe UI", sans-serif';
 
             let fontSize = size * 1.25;
             let metrics;
@@ -523,15 +523,29 @@ export async function generateTaskbarIcon(
             return canvas.toDataURL('image/png');
           };
 
-          return {
+          return ${
+            process.platform === 'linux'
+              ? `{
+            url24: renderSize(24),
+            url48: renderSize(48),
+          }`
+              : `{
             url16: renderSize(16),
             url24: renderSize(24),
             url32: renderSize(32),
+          }`
           };
         })()
       `);
 
-      if (rendered?.url16 && rendered?.url24 && rendered?.url32) {
+      if (process.platform === 'linux' && rendered?.url24 && rendered?.url48) {
+        const img = nativeImage.createEmpty();
+        img.addRepresentation({ scaleFactor: 1, dataURL: rendered.url24 });
+        img.addRepresentation({ scaleFactor: 2, dataURL: rendered.url48 });
+        if (!img.isEmpty()) {
+          return img;
+        }
+      } else if (rendered?.url16 && rendered?.url24 && rendered?.url32) {
         const img = nativeImage.createEmpty();
         img.addRepresentation({ scaleFactor: 1, dataURL: rendered.url16 });
         img.addRepresentation({ scaleFactor: 1.5, dataURL: rendered.url24 });

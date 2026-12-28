@@ -439,8 +439,8 @@ export function buildTestNotificationPayload(
     title: 'winAtmo • Test Air Quality Alert',
     body:
       activeParts.length > 0
-        ? `Windows notifications are working. Active indoor rules: ${activeParts.join(' • ')}.`
-        : 'Windows notifications are working, but all individual air quality alert rules are currently unchecked.',
+        ? `System notifications are working. Active indoor rules: ${activeParts.join(' • ')}.`
+        : 'System notifications are working, but all individual air quality alert rules are currently unchecked.',
     focusModuleId,
     focusMetric,
     highlights:
