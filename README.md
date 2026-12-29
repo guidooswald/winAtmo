@@ -131,6 +131,34 @@ For the easiest install, zero dependencies, and automatic background updates, ge
 
 Pre-built Linux x64 packages (`.deb` and `.AppImage`) can be downloaded from the **GitHub Actions** workflow artifacts (`Build Linux Packages`) or built locally from source with `npm run build:linux`.
 
+#### Single-Command Install (MX Linux with Xfce Desktop, 64-bit x64)
+
+Run this single command in **Xfce Terminal** to install prerequisites (including `gnome-keyring`, `libpam-gnome-keyring`, and Xfce Status Tray support), build and install the `.deb` package from the `linux-support` branch (using a temporary official Node.js 22 LTS binary if Node.js 22.12+ is not already installed), and enable GNOME keyring startup in Xfce:
+
+```bash
+bash -euo pipefail -c '
+tmp=$(mktemp -d /var/tmp/winatmo-build.XXXXXX)
+chmod 755 "$tmp"
+trap "rm -rf \"$tmp\"" EXIT
+sudo apt-get update && sudo apt-get install -y git curl ca-certificates xz-utils gnome-keyring libpam-gnome-keyring libayatana-appindicator3-1
+if ! node -e "const [a,b]=process.versions.node.split(\".\").map(Number);process.exit(a>22||(a===22&&b>=12)?0:1)" 2>/dev/null; then
+  read -r sha tar < <(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep "node-v22\..*-linux-x64\.tar\.xz$")
+  curl -fsSL "https://nodejs.org/dist/latest-v22.x/$tar" -o "$tmp/$tar"
+  echo "$sha  $tmp/$tar" | sha256sum -c -
+  tar -xJf "$tmp/$tar" -C "$tmp"
+  export PATH="$tmp/${tar%.tar.xz}/bin:$PATH"
+fi
+git clone --branch linux-support --single-branch https://github.com/guidooswald/winAtmo.git "$tmp/winAtmo"
+(cd "$tmp/winAtmo" && npm ci && npm run build && npx electron-builder --linux deb --publish never --config.directories.output=dist/linux)
+sudo apt-get install -y --reinstall "$tmp/winAtmo/dist/linux/"*.deb
+if command -v xfconf-query >/dev/null 2>&1; then
+  xfconf-query -c xfce4-session -p /compat/LaunchGNOME -n -t bool -s true || true
+fi
+echo "winAtmo installed. Log out and back in once so Xfce unlocks gnome-keyring, then launch winAtmo from the Application Menu or run: winatmo"
+'
+```
+*(Temporary build files and any temporary Node.js 22 download are automatically cleaned up on exit. Log out and back in once so Xfce unlocks `gnome-keyring`, then launch **winAtmo** from the Xfce Application Menu or run `winatmo`. Re-running the same command later updates to the latest `linux-support` build.)*
+
 #### Install `.deb` (Recommended for Debian, MX Linux, Ubuntu, Mint)
 ```bash
 sudo apt install ./winAtmo-0.6.0-amd64.deb
