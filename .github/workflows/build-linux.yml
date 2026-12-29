@@ -2,10 +2,22 @@ name: Build Linux Packages
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub Release tag to attach built installers to (e.g. v0.6.1)'
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - 'main'
       - 'linux*'
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
 
 jobs:
   build-linux:
@@ -13,6 +25,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.release_tag || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -21,13 +35,17 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-fund
 
       - name: Type-check
         run: npm run lint
 
       - name: Build Linux (.deb & .AppImage)
         run: npm run build:linux
+
+      - name: Generate SHA256 checksums
+        working-directory: dist/linux
+        run: sha256sum *.deb *.AppImage > SHA256SUMS.txt
 
       - name: Upload Linux installers
         uses: actions/upload-artifact@v4
@@ -36,4 +54,18 @@ jobs:
           path: |
             dist/linux/*.deb
             dist/linux/*.AppImage
+            dist/linux/SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Upload installers to GitHub Release
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            dist/linux/*.deb \
+            dist/linux/*.AppImage \
+            dist/linux/SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --clobber
