@@ -149,7 +149,7 @@ if ! node -e "const [a,b]=process.versions.node.split(\".\").map(Number);process
   export PATH="$tmp/${tar%.tar.xz}/bin:$PATH"
 fi
 git clone --branch linux-support --single-branch https://github.com/guidooswald/winAtmo.git "$tmp/winAtmo"
-(cd "$tmp/winAtmo" && npm ci && npm run build && npx electron-builder --linux deb --publish never --config.directories.output=dist/linux)
+(cd "$tmp/winAtmo" && npm ci --no-fund && npm run build && npx electron-builder --linux deb --publish never --config.directories.output=dist/linux)
 sudo apt-get install -y --reinstall "$tmp/winAtmo/dist/linux/"*.deb
 if command -v xfconf-query >/dev/null 2>&1; then
   xfconf-query -c xfce4-session -p /compat/LaunchGNOME -n -t bool -s true || true
