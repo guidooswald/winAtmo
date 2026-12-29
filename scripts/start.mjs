@@ -1,8 +1,10 @@
 import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
@@ -23,13 +25,7 @@ function stopExistingInstances() {
 
 stopExistingInstances();
 
-const electronBin = path.join(
-  rootDir,
-  'node_modules',
-  'electron',
-  'dist',
-  process.platform === 'win32' ? 'electron.exe' : 'electron'
-);
+const electronBin = String(require('electron'));
 
 const mainScript = path.join(rootDir, 'dist/main/main.js');
 

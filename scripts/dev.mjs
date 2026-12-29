@@ -1,10 +1,12 @@
 import { spawn, execSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { createServer } from 'vite';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
@@ -138,13 +140,7 @@ async function startDev() {
   const devUrl = `http://localhost:${port}`;
   console.log(`[winAtmo] Renderer ready at ${devUrl}`);
 
-  const electronBin = path.join(
-    rootDir,
-    'node_modules',
-    'electron',
-    'dist',
-    process.platform === 'win32' ? 'electron.exe' : 'electron'
-  );
+  const electronBin = String(require('electron'));
 
   console.log('[winAtmo] Launching winAtmo window...');
   const electronProc = spawnOnInteractiveDesktop(
