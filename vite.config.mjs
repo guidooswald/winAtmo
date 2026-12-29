@@ -35,7 +35,7 @@ function getGitVersionInfo() {
     };
   } catch {
     return {
-      version: '0.6.0',
+      version: '0.6.1',
       build: 1,
       commit: 'dev',
       date: new Date().toISOString().split('T')[0],
